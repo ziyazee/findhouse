@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isAuthorized, parseNewNumber, toAdminBroker, type BrokerRow } from './brokers'
+import { isAuthorized, parseNewNumber, toAdminBroker, toAdminListing, type BrokerRow, type StatsRow } from './brokers'
 
 describe('isAuthorized', () => {
   it('accepts only the exact secret', async () => {
@@ -41,5 +41,31 @@ describe('toAdminBroker', () => {
   it('trims the name and leaves it empty when there is none', () => {
     expect(toAdminBroker(row).name).toBe('Rubbing')
     expect(toAdminBroker({ ...row, name: '  ' }).name).toBeNull()
+  })
+
+  it('gives a broker without activity zeros', () => {
+    expect(toAdminBroker(row).stats).toMatchObject({ listingsCreated: 0, edits: 0, quickDeletes: 0, lastSubmissionAt: null, topFields: [] })
+  })
+
+  it('carries the broker’s activity', () => {
+    const stats: StatsRow = {
+      broker_id: 'b1', listings_created: 3, from_whatsapp: 2, from_dashboard: 1, listings_7d: 1, listings_30d: 3, live_listings: 2,
+      whatsapp_edited: 1, edits: 4, deleted: 1, quick_deletes: 1, last_submission_at: '2026-11-28T10:00:00Z',
+      top_fields: [{ field: 'price', count: 2 }],
+    }
+    expect(toAdminBroker(row, stats).stats).toEqual({
+      listingsCreated: 3, fromWhatsapp: 2, fromDashboard: 1, listings7d: 1, listings30d: 3, liveListings: 2,
+      whatsappEdited: 1, edits: 4, deleted: 1, quickDeletes: 1, lastSubmissionAt: '2026-11-28T10:00:00Z',
+      topFields: [{ field: 'price', count: 2 }],
+    })
+  })
+})
+
+describe('toAdminListing', () => {
+  it('fills gaps in a deleted listing', () => {
+    expect(toAdminListing({
+      id: 'p1', title: null, source: 'whatsapp', status: 'deleted', created_at: 'a', deleted_at: 'b',
+      photos: null, videos: null, edits: 0, edited_fields: null,
+    })).toMatchObject({ title: 'Untitled', photos: 0, videos: 0, editedFields: [], deletedAt: 'b' })
   })
 })

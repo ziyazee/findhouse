@@ -8,7 +8,8 @@ import { isIndianMobile, normalizePhone } from '../../../src/modules/auth/phone'
 //   SUPABASE_SERVICE_ROLE_KEY  the project's service role key
 //   VITE_SUPABASE_URL          already set for the app
 //
-//   GET     list brokers (and whether each has registered)
+//   GET     list brokers (whether each has registered, and their activity from migration 023)
+//   GET     ?id=…              one broker's listings, including deleted ones
 //   POST    { phone }          add a number
 //   PATCH   { id, status }     ACTIVE, INACTIVE or BLOCKED
 //   DELETE  ?id=…              remove a number that hasn't registered and has no listings
@@ -55,8 +56,57 @@ export interface BrokerRow {
   auth_user_id: string | null
 }
 
+/** A row of admin_broker_stats(). */
+export interface StatsRow {
+  broker_id: string
+  listings_created: number
+  from_whatsapp: number
+  from_dashboard: number
+  listings_7d: number
+  listings_30d: number
+  live_listings: number
+  whatsapp_edited: number
+  edits: number
+  deleted: number
+  quick_deletes: number
+  last_submission_at: string | null
+  top_fields: Array<{ field: string; count: number }> | null
+}
+
+/** A row of admin_broker_listings(). */
+export interface ListingRow {
+  id: string
+  title: string | null
+  source: 'whatsapp' | 'dashboard'
+  status: string
+  created_at: string
+  deleted_at: string | null
+  photos: number | null
+  videos: number | null
+  edits: number
+  edited_fields: string[] | null
+}
+
+/** A broker's activity; all zero for one with no stats row. */
+export function toAdminStats(row: StatsRow | undefined) {
+  return {
+    listingsCreated: row?.listings_created ?? 0,
+    fromWhatsapp: row?.from_whatsapp ?? 0,
+    fromDashboard: row?.from_dashboard ?? 0,
+    listings7d: row?.listings_7d ?? 0,
+    listings30d: row?.listings_30d ?? 0,
+    liveListings: row?.live_listings ?? 0,
+    whatsappEdited: row?.whatsapp_edited ?? 0,
+    edits: row?.edits ?? 0,
+    deleted: row?.deleted ?? 0,
+    quickDeletes: row?.quick_deletes ?? 0,
+    lastSubmissionAt: row?.last_submission_at ?? null,
+    topFields: row?.top_fields ?? [],
+  }
+}
+
 /** What the admin page shows for a broker. */
-export function toAdminBroker(row: BrokerRow) {
+export function toAdminBroker(row: BrokerRow, stats?: StatsRow) {
   return {
     id: row.id,
     phone: row.phone,
@@ -66,6 +116,22 @@ export function toAdminBroker(row: BrokerRow) {
     plan: row.plan,
     createdAt: row.created_at,
     registered: row.auth_user_id != null,
+    stats: toAdminStats(stats),
+  }
+}
+
+export function toAdminListing(row: ListingRow) {
+  return {
+    id: row.id,
+    title: row.title?.trim() || 'Untitled',
+    source: row.source,
+    status: row.status,
+    createdAt: row.created_at,
+    deletedAt: row.deleted_at,
+    photos: row.photos ?? 0,
+    videos: row.videos ?? 0,
+    edits: row.edits,
+    editedFields: row.edited_fields ?? [],
   }
 }
 
@@ -95,9 +161,20 @@ export const onRequest: PagesFunction<Env> = async ({ request, env }) => {
 
   try {
     if (request.method === 'GET') {
-      const res = await db('brokers?select=id,phone,name,subdomain,status,plan,created_at,auth_user_id&order=created_at.desc')
+      const id = new URL(request.url).searchParams.get('id')
+      if (id) {
+        const res = await db('rpc/admin_broker_listings', { method: 'POST', body: JSON.stringify({ p_broker_id: id }) })
+        if (!res.ok) return failed(res)
+        return json({ listings: ((await res.json()) as ListingRow[]).map(toAdminListing) })
+      }
+      const [res, statsRes] = await Promise.all([
+        db('brokers?select=id,phone,name,subdomain,status,plan,created_at,auth_user_id&order=created_at.desc'),
+        db('rpc/admin_broker_stats', { method: 'POST', body: '{}' }),
+      ])
       if (!res.ok) return failed(res)
-      return json({ brokers: ((await res.json()) as BrokerRow[]).map(toAdminBroker) })
+      if (!statsRes.ok) return failed(statsRes)
+      const stats = new Map(((await statsRes.json()) as StatsRow[]).map((s) => [s.broker_id, s]))
+      return json({ brokers: ((await res.json()) as BrokerRow[]).map((b) => toAdminBroker(b, stats.get(b.id))) })
     }
 
     if (request.method === 'POST') {
