@@ -115,19 +115,20 @@ async function extractPropertyData(
 // per-broker lock, so a message never falls between this listing and the next submission.
 
 interface SessionMessage {
-  message_type: string; content: string | null; storage_path: string | null
+  message_type: string; content: string | null; storage_path: string | null; size_bytes: number | null
   media_status: 'none' | 'pending' | 'ready' | 'failed'; received_at: string; recorded_at: string
 }
 
 async function getSessionMessages(db: SupabaseClient, sessionId: string): Promise<SessionMessage[]> {
   const { data, error } = await db
     .from('whatsapp_submission_messages')
-    .select('message_type, text_body, media_storage_path, media_status, whatsapp_timestamp, created_at')
+    .select('message_type, text_body, media_storage_path, media_size_bytes, media_status, whatsapp_timestamp, created_at')
     .eq('submission_id', sessionId)
     .order('whatsapp_timestamp', { ascending: true, nullsFirst: false })
   if (error) throw new Error(`Failed to fetch messages: ${error.message}`)
   return (data ?? []).map((row) => ({
     message_type: row.message_type, content: row.text_body, storage_path: row.media_storage_path,
+    size_bytes: row.media_size_bytes ?? null,
     media_status: row.media_status ?? 'none',
     received_at: row.whatsapp_timestamp ?? new Date().toISOString(), recorded_at: row.created_at ?? new Date().toISOString(),
   }))
@@ -474,7 +475,7 @@ async function saveProperty(
 /** Adds photos and videos after the ones already on the listing. The very first one is the cover until sorting picks one. */
 async function attachMedia(propertyId: string, media: SessionMessage[], already: number): Promise<boolean> {
   const rows = media.map((m, idx) => ({
-    property_id: propertyId, media_type: m.message_type, storage_path: m.storage_path,
+    property_id: propertyId, media_type: m.message_type, storage_path: m.storage_path, size_bytes: m.size_bytes,
     display_order: already + idx, is_cover: already === 0 && idx === 0,
   }))
   const { error } = await db.from('property_media').insert(rows)

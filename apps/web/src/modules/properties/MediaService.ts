@@ -42,6 +42,7 @@ class SupabaseMediaService implements IMediaService {
           property_id: propertyId,
           media_type: mediaType,
           storage_path: key,
+          size_bytes: file.size,
           display_order: order,
           is_cover: !hasCover && mediaType === 'image',
         })

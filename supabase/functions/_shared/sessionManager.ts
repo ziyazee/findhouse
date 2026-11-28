@@ -58,11 +58,15 @@ export async function recordMessage(
   return row ? { id: row.submission_id, status: row.submission_status } : null
 }
 
-/** The outcome of fetching a recorded message's photo or video: where it is stored, or null when it failed. */
-export async function setMediaResult(db: SupabaseClient, waMessageId: string, storagePath: string | null): Promise<void> {
+/** The outcome of fetching a recorded message's photo or video: where it is stored and its size, or null when it failed. */
+export async function setMediaResult(
+  db: SupabaseClient,
+  waMessageId: string,
+  stored: { path: string; bytes: number } | null,
+): Promise<void> {
   const { error } = await db
     .from('whatsapp_submission_messages')
-    .update({ media_storage_path: storagePath, media_status: storagePath ? 'ready' : 'failed' })
+    .update({ media_storage_path: stored?.path ?? null, media_size_bytes: stored?.bytes ?? null, media_status: stored ? 'ready' : 'failed' })
     .eq('whatsapp_message_id', waMessageId)
 
   if (error) throw new Error(`Failed to save media result: ${error.message}`)
@@ -136,6 +140,8 @@ export interface SessionMessage {
   message_type: string
   content: string | null
   storage_path: string | null
+  /** Size of the stored photo or video; null for text, and for files stored before migration 024. */
+  size_bytes: number | null
   media_status: 'none' | 'pending' | 'ready' | 'failed'
   received_at: string
   /** When we recorded it: a photo still pending long after this is given up on. */
@@ -152,7 +158,7 @@ export async function getSessionMessages(
 ): Promise<SessionMessage[]> {
   const { data, error } = await db
     .from('whatsapp_submission_messages')
-    .select('message_type, text_body, media_storage_path, media_status, whatsapp_timestamp, created_at')
+    .select('message_type, text_body, media_storage_path, media_size_bytes, media_status, whatsapp_timestamp, created_at')
     .eq('submission_id', sessionId)
     .order('whatsapp_timestamp', { ascending: true, nullsFirst: false })
 
@@ -163,6 +169,7 @@ export async function getSessionMessages(
     message_type: row.message_type,
     content:      row.text_body,
     storage_path: row.media_storage_path,
+    size_bytes:   row.media_size_bytes ?? null,
     media_status: row.media_status ?? 'none',
     received_at:  row.whatsapp_timestamp ?? new Date().toISOString(),
     recorded_at:  row.created_at ?? new Date().toISOString(),

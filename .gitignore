@@ -9,3 +9,5 @@ dist
 .env.migrate
 apps/promo/out
 apps/promo/.env
+.dev.vars
+.wrangler

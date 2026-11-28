@@ -51,12 +51,12 @@ describe('toAdminBroker', () => {
     const stats: StatsRow = {
       broker_id: 'b1', listings_created: 3, from_whatsapp: 2, from_dashboard: 1, listings_7d: 1, listings_30d: 3, live_listings: 2,
       whatsapp_edited: 1, edits: 4, deleted: 1, quick_deletes: 1, last_submission_at: '2026-11-28T10:00:00Z',
-      top_fields: [{ field: 'price', count: 2 }],
+      top_fields: [{ field: 'price', count: 2 }], photo_bytes: '52428800', video_bytes: 1048576,
     }
     expect(toAdminBroker(row, stats).stats).toEqual({
       listingsCreated: 3, fromWhatsapp: 2, fromDashboard: 1, listings7d: 1, listings30d: 3, liveListings: 2,
       whatsappEdited: 1, edits: 4, deleted: 1, quickDeletes: 1, lastSubmissionAt: '2026-11-28T10:00:00Z',
-      topFields: [{ field: 'price', count: 2 }],
+      topFields: [{ field: 'price', count: 2 }], photoBytes: 52428800, videoBytes: 1048576,
     })
   })
 })
@@ -66,6 +66,6 @@ describe('toAdminListing', () => {
     expect(toAdminListing({
       id: 'p1', title: null, source: 'whatsapp', status: 'deleted', created_at: 'a', deleted_at: 'b',
       photos: null, videos: null, edits: 0, edited_fields: null,
-    })).toMatchObject({ title: 'Untitled', photos: 0, videos: 0, editedFields: [], deletedAt: 'b' })
+    })).toMatchObject({ title: 'Untitled', photos: 0, videos: 0, editedFields: [], deletedAt: 'b', photoBytes: 0, videoBytes: 0 })
   })
 })

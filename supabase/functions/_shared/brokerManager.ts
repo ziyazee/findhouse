@@ -8,11 +8,15 @@ export interface ResolvedBroker {
   status: BrokerStatus
   plan: Plan
   trialUsed: boolean
+  /** True once the broker has finished registration (brokers.auth_user_id is set). */
+  registered: boolean
 }
 
 /**
- * Looks up a broker by WhatsApp phone number. Invite-only: brokers are added by FindHouse staff in the admin page,
- * so a number that isn't there returns null and its messages are ignored (nothing is created, nothing is sent back).
+ * Looks up a broker by WhatsApp phone number. Invite-only: brokers are added by FindHouse staff in the admin page.
+ * A number that isn't there returns null. The caller sends the one-time "not onboarded" reply.
+ * A broker with no auth user is returned with registered false. The caller sends the one-time registration reply
+ * and does not take a listing until they register.
  *
  * INACTIVE and BLOCKED brokers are returned as-is — the caller decides whether to reject the message.
  */
@@ -22,7 +26,7 @@ export async function resolveBroker(
 ): Promise<ResolvedBroker | null> {
   const { data, error } = await db
     .from('brokers')
-    .select('id, status, plan, trial_used_at')
+    .select('id, status, plan, trial_used_at, auth_user_id')
     .eq('phone', phone)
     .maybeSingle()
 
@@ -34,5 +38,6 @@ export async function resolveBroker(
     status: data.status as BrokerStatus,
     plan: data.plan === 'trial' ? 'trial' : 'paid',
     trialUsed: data.trial_used_at != null,
+    registered: data.auth_user_id != null,
   }
 }

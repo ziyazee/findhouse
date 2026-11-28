@@ -1,4 +1,28 @@
+import type { BadgeVariant } from '@/shared/components/Badge'
 import { titleCase } from '@/shared/format'
+
+export const brokerPath = (id: string) => `/admin/brokers/${id}`
+
+export const BROKER_STATUS_VARIANT: Record<string, BadgeVariant> = { ACTIVE: 'green', INACTIVE: 'grey', BLOCKED: 'red' }
+export const LISTING_STATUS_VARIANT: Record<string, BadgeVariant> = { available: 'green', rented: 'blue', sold: 'blue', deleted: 'red' }
+
+/** 919876543210 → "+91 98765 43210"; anything else just gets its plus sign. */
+export function formatPhone(phone: string): string {
+  const m = /^91(\d{5})(\d{5})$/.exec(phone)
+  return m ? `+91 ${m[1]} ${m[2]}` : `+${phone}`
+}
+
+/** 0 → "0 MB", 734003 → "0.7 MB", 52428800 → "50 MB", 2147483648 → "2 GB". */
+export function formatBytes(bytes: number): string {
+  const mb = bytes / 1024 / 1024
+  if (mb >= 1024) return `${Number((mb / 1024).toFixed(1))} GB`
+  if (mb >= 10) return `${Math.round(mb)} MB`
+  return `${Number(mb.toFixed(1))} MB`
+}
+
+export function planLabel(plan: string): string {
+  return plan === 'trial' ? 'Free trial' : plan === 'paid' ? 'Paid' : titleCase(plan)
+}
 
 /** What a broker changed, as recorded by migration 023: property columns, or photos, videos, room and cover. */
 const FIELD_LABELS: Record<string, string> = {

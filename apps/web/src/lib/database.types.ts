@@ -264,6 +264,7 @@ export type Database = {
           ai_confidence: number | null
           display_order: number
           is_cover: boolean
+          size_bytes: number | null
           created_at: string
         }
         Insert: {
@@ -276,6 +277,7 @@ export type Database = {
           ai_confidence?: number | null
           display_order?: number
           is_cover?: boolean
+          size_bytes?: number | null
           created_at?: string
         }
         Update: {
@@ -288,6 +290,7 @@ export type Database = {
           ai_confidence?: number | null
           display_order?: number
           is_cover?: boolean
+          size_bytes?: number | null
           created_at?: string
         }
         Relationships: [

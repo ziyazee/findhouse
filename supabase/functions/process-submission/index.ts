@@ -284,6 +284,7 @@ async function attachMedia(propertyId: string, media: SessionMessage[], already:
     property_id: propertyId,
     media_type: m.message_type,
     storage_path: m.storage_path,
+    size_bytes: m.size_bytes,
     display_order: already + idx,
     is_cover: already === 0 && idx === 0,
   }))

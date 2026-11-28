@@ -71,6 +71,9 @@ export interface StatsRow {
   quick_deletes: number
   last_submission_at: string | null
   top_fields: Array<{ field: string; count: number }> | null
+  /** From migration 024; missing before it runs. Postgres bigint can arrive as a string. */
+  photo_bytes?: number | string | null
+  video_bytes?: number | string | null
 }
 
 /** A row of admin_broker_listings(). */
@@ -85,6 +88,9 @@ export interface ListingRow {
   videos: number | null
   edits: number
   edited_fields: string[] | null
+  /** From migration 024, like StatsRow's. */
+  photo_bytes?: number | string | null
+  video_bytes?: number | string | null
 }
 
 /** A broker's activity; all zero for one with no stats row. */
@@ -102,6 +108,8 @@ export function toAdminStats(row: StatsRow | undefined) {
     quickDeletes: row?.quick_deletes ?? 0,
     lastSubmissionAt: row?.last_submission_at ?? null,
     topFields: row?.top_fields ?? [],
+    photoBytes: Number(row?.photo_bytes ?? 0),
+    videoBytes: Number(row?.video_bytes ?? 0),
   }
 }
 
@@ -132,6 +140,8 @@ export function toAdminListing(row: ListingRow) {
     videos: row.videos ?? 0,
     edits: row.edits,
     editedFields: row.edited_fields ?? [],
+    photoBytes: Number(row.photo_bytes ?? 0),
+    videoBytes: Number(row.video_bytes ?? 0),
   }
 }
 

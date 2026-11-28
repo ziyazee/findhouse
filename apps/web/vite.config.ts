@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { resolve } from 'path'
 
@@ -13,10 +13,16 @@ const bookletRoute: Plugin = {
   },
 }
 
+// Vite doesn't run the Pages Functions in functions/, so in dev /api goes to the deployed site (DEV_API_ORIGIN to change it).
+const apiOrigin = loadEnv('development', __dirname, '').DEV_API_ORIGIN || 'https://findhouse.in'
+
 export default defineConfig({
   plugins: [react(), bookletRoute],
-  // Listen on the local network too, so a phone on the same Wi-Fi can open the dev site.
-  server: { host: true },
+  server: {
+    // Listen on the local network too, so a phone on the same Wi-Fi can open the dev site.
+    host: true,
+    proxy: { '/api': { target: apiOrigin, changeOrigin: true } },
+  },
   resolve: {
     alias: {
       '@': resolve(__dirname, './src'),

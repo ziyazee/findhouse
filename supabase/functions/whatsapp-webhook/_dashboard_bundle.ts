@@ -48,7 +48,7 @@ interface ParsedMessage {
   caption: string | null; waMediaId: string | null; mimeType: string | null
   receivedAt: Date
 }
-interface ResolvedBroker { id: string; status: BrokerStatus; plan: Plan; trialUsed: boolean }
+interface ResolvedBroker { id: string; status: BrokerStatus; plan: Plan; trialUsed: boolean; registered: boolean }
 
 // ── Conversation (copy of decide in _shared/conversation.ts) ──────────────────
 
@@ -111,6 +111,21 @@ async function downloadWAMedia(mediaId: string): Promise<{ bytes: Uint8Array; mi
   const fileRes = await fetch(meta.url, { headers: { Authorization: `Bearer ${accessToken}` } })
   if (!fileRes.ok) throw new Error(`Failed to download media file: ${fileRes.status}`)
   return { bytes: new Uint8Array(await fileRes.arrayBuffer()), mimeType: meta.mime_type }
+}
+
+async function sendWAMessage(toNumber: string, text: string, preview = true): Promise<void> {
+  const accessToken = Deno.env.get('WHATSAPP_ACCESS_TOKEN')
+  const phoneNumberId = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID')
+  if (!accessToken || !phoneNumberId) throw new Error('WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID is not set')
+  const res = await fetch(`${WA_API_BASE}/${phoneNumberId}/messages`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp', recipient_type: 'individual', to: toNumber,
+      type: 'text', text: { body: text, preview_url: preview },
+    }),
+  })
+  if (!res.ok) throw new Error(`Failed to send WhatsApp message: ${res.status} — ${await res.text()}`)
 }
 
 async function verifyWebhookSignature(rawBody: string, signatureHeader: string | null): Promise<boolean> {
@@ -194,9 +209,9 @@ async function uploadToR2(key: string, body: Uint8Array, contentType: string): P
 
 // ── Broker manager ────────────────────────────────────────────────────────────
 
-/** Invite-only: finds the broker FindHouse added in the admin page. A number nobody added is null and is ignored. */
+/** Invite-only: finds the broker FindHouse added in the admin page. Null when the number was never added. */
 async function resolveBroker(db: SupabaseClient, phone: string): Promise<ResolvedBroker | null> {
-  const { data, error: selectError } = await db.from('brokers').select('id, status, plan, trial_used_at').eq('phone', phone).maybeSingle()
+  const { data, error: selectError } = await db.from('brokers').select('id, status, plan, trial_used_at, auth_user_id').eq('phone', phone).maybeSingle()
   if (selectError) throw new Error(`[brokerManager] Could not read broker for ${phone}: ${selectError.message}`)
   if (!data) return null
   return {
@@ -204,6 +219,7 @@ async function resolveBroker(db: SupabaseClient, phone: string): Promise<Resolve
     status: data.status as BrokerStatus,
     plan: data.plan === 'trial' ? 'trial' : 'paid',
     trialUsed: data.trial_used_at != null,
+    registered: data.auth_user_id != null,
   }
 }
 
@@ -240,9 +256,10 @@ async function recordMessage(db: SupabaseClient, brokerId: string, senderPhone: 
   return row ? { id: row.submission_id, status: row.submission_status } : null
 }
 
-async function setMediaResult(db: SupabaseClient, waMessageId: string, storagePath: string | null): Promise<void> {
+async function setMediaResult(db: SupabaseClient, waMessageId: string, stored: { path: string; bytes: number } | null): Promise<void> {
   const { error } = await db.from('whatsapp_submission_messages')
-    .update({ media_storage_path: storagePath, media_status: storagePath ? 'ready' : 'failed' }).eq('whatsapp_message_id', waMessageId)
+    .update({ media_storage_path: stored?.path ?? null, media_size_bytes: stored?.bytes ?? null, media_status: stored ? 'ready' : 'failed' })
+    .eq('whatsapp_message_id', waMessageId)
   if (error) throw new Error(`Failed to save media result: ${error.message}`)
 }
 
@@ -312,6 +329,35 @@ async function processWebhook(rawBody: string) {
   }
 }
 
+const NOT_ONBOARDED = `Hi, thanks for visiting *FindHouse*.
+
+Your number is not onboarded yet. Please contact us to get it added first:
+
+7975948093
+
+Team FindHouse`
+
+const NOT_REGISTERED = `Hi, your number is onboarded on *FindHouse*.
+
+Please complete your registration first:
+https://findhouse.in/register
+
+Team FindHouse`
+
+/** First send only. The claim is released if WhatsApp rejects it, so a later message can try again. */
+async function replyOnce(phone: string, kind: 'not_onboarded' | 'not_registered', text: string) {
+  const { data, error } = await db.rpc('claim_gate_reply', { notice_phone: phone, notice_kind: kind })
+  if (error) throw new Error(`[webhook] Could not claim ${kind} for ${phone}: ${error.message}`)
+  if (data !== true) { console.log(`[webhook] ${kind} already sent to ${phone}`); return }
+  try {
+    await sendWAMessage(phone, text, false)
+    console.log(`[webhook] Sent ${kind} to ${phone}`)
+  } catch (err) {
+    await db.from('whatsapp_gate_replies').delete().eq('phone', phone).eq('kind', kind)
+    throw err
+  }
+}
+
 function logDeliveryStatus(s: WAStatus) {
   const why = (s.errors ?? []).map((e) => `${e.code} ${e.title}${e.error_data?.details ? ` — ${e.error_data.details}` : ''}`).join('; ')
   const line = `[webhook] Reply ${s.id} to ${s.recipient_id}: ${s.status}${why ? ` (${why})` : ''}`
@@ -324,8 +370,9 @@ async function handleMessage(msg: WAMessage) {
   console.log(`[webhook] Message from ${fromNumber} — type: ${msg.type}, id: ${msg.id}`)
 
   const broker = await resolveBroker(db, fromNumber)
-  if (!broker) { console.log(`[webhook] ${fromNumber} is not a registered broker — message ignored`); return }
+  if (!broker) { await replyOnce(fromNumber, 'not_onboarded', NOT_ONBOARDED); return }
   if (broker.status !== 'ACTIVE') { console.log(`[webhook] Broker ${fromNumber} is ${broker.status} — message rejected`); return }
+  if (!broker.registered) { await replyOnce(fromNumber, 'not_registered', NOT_REGISTERED); return }
   const brokerId: string = broker.id
 
   if (await isDuplicate(db, msg.id)) { console.log(`[webhook] Duplicate message skipped: ${msg.id}`); return }
@@ -361,18 +408,18 @@ async function handleMessage(msg: WAMessage) {
 
 /** Copies a photo or video from WhatsApp to storage, trying twice. Its message is marked ready or failed either way. */
 async function storeMedia(waMessageId: string, sessionId: string, waMediaId: string) {
-  let storagePath: string | null = null
-  for (let attempt = 1; attempt <= 2 && !storagePath; attempt++) {
+  let stored: { path: string; bytes: number } | null = null
+  for (let attempt = 1; attempt <= 2 && !stored; attempt++) {
     try {
       const { bytes, mimeType } = await downloadWAMedia(waMediaId)
       const path = `submissions/${sessionId}/${waMessageId}.${mimeToExtension(mimeType)}`
       const result = await uploadToR2(path, bytes, mimeType)
-      if (result.success) storagePath = path
+      if (result.success) stored = { path, bytes: bytes.length }
       else console.warn(`[webhook] Media upload failed (attempt ${attempt}): ${result.error}`)
     } catch (err) { console.warn(`[webhook] Media download failed (attempt ${attempt}): ${err}`) }
   }
-  await setMediaResult(db, waMessageId, storagePath)
-  console.log(`[webhook] Media for ${waMessageId} ${storagePath ? `stored at ${storagePath}` : 'failed'}`)
+  await setMediaResult(db, waMessageId, stored)
+  console.log(`[webhook] Media for ${waMessageId} ${stored ? `stored at ${stored.path} (${stored.bytes} bytes)` : 'failed'}`)
 }
 
 /** Moves the submission to PROCESSING and starts process-submission, which builds the listing and replies. */

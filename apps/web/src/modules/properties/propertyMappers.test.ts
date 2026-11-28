@@ -10,7 +10,7 @@ const row: PropertyWithMediaRow = {
   created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z',
   property_media: [{
     id: 'm1', property_id: 'p1', media_type: 'image', storage_path: 'submissions/s1/a.jpg', category: 'BEDROOM',
-    ai_description: null, ai_confidence: null, display_order: 0, is_cover: true, created_at: '2026-01-01T00:00:00Z',
+    ai_description: null, ai_confidence: null, display_order: 0, is_cover: true, size_bytes: null, created_at: '2026-01-01T00:00:00Z',
   }],
 }
 

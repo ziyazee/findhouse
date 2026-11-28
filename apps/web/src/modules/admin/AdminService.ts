@@ -20,6 +20,15 @@ export interface AdminBrokerStats {
   lastSubmissionAt: string | null
   /** What they change most often, most first (up to five). */
   topFields: Array<{ field: string; count: number }>
+  /** Total size of the photos and of the videos on their listings now. */
+  photoBytes: number
+  videoBytes: number
+}
+
+const NO_STATS: AdminBrokerStats = {
+  listingsCreated: 0, fromWhatsapp: 0, fromDashboard: 0, listings7d: 0, listings30d: 0, liveListings: 0,
+  whatsappEdited: 0, edits: 0, deleted: 0, quickDeletes: 0, lastSubmissionAt: null, topFields: [],
+  photoBytes: 0, videoBytes: 0,
 }
 
 export interface AdminBroker {
@@ -46,6 +55,8 @@ export interface AdminListing {
   videos: number
   edits: number
   editedFields: string[]
+  photoBytes: number
+  videoBytes: number
 }
 
 export class AdminError extends Error {
@@ -73,13 +84,20 @@ async function call<T>(init: RequestInit = {}, query = ''): Promise<T> {
     throw new AdminError('Couldn’t reach FindHouse. Check your connection.', 0)
   }
   const body = (await res.json().catch(() => null)) as ({ error?: string } & T) | null
-  if (!res.ok) throw new AdminError(body?.error ?? 'Something went wrong.', res.status)
+  // The Vite dev server doesn't run Pages Functions: it answers /api with the app's HTML.
+  if (!body) {
+    throw new AdminError(res.ok
+      ? 'The admin API isn’t running here. Open /admin on findhouse.in, or start the site with Cloudflare Pages (wrangler pages dev).'
+      : `Something went wrong (${res.status}).`, res.status)
+  }
+  if (!res.ok) throw new AdminError(body.error ?? 'Something went wrong.', res.status)
   return body as T
 }
 
 export const adminService = {
-  list: async () => (await call<{ brokers: AdminBroker[] }>()).brokers,
-  listings: async (brokerId: string) => (await call<{ listings: AdminListing[] }>({}, `?id=${encodeURIComponent(brokerId)}`)).listings,
+  // An API deployed before migration 023 sends brokers without stats and ignores ?id=.
+  list: async () => (await call<{ brokers: AdminBroker[] }>()).brokers.map((b) => ({ ...b, stats: { ...NO_STATS, ...b.stats } })),
+  listings: async (brokerId: string) => (await call<{ listings?: AdminListing[] }>({}, `?id=${encodeURIComponent(brokerId)}`)).listings ?? [],
   add: (phone: string) => call<{ phone: string }>({ method: 'POST', body: JSON.stringify({ phone }) }),
   setStatus: (id: string, status: string) => call<{ ok: true }>({ method: 'PATCH', body: JSON.stringify({ id, status }) }),
   remove: (id: string) => call<{ ok: true }>({ method: 'DELETE' }, `?id=${encodeURIComponent(id)}`),

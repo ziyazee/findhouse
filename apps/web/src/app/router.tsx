@@ -44,6 +44,7 @@ const routes: RouteObject[] = [
 
   // FindHouse staff: adds the numbers brokers may register with. Has its own sign-in (an admin secret).
   { path: '/admin', element: withSuspense(<AdminPage />) },
+  { path: '/admin/brokers/:id', element: withSuspense(<AdminPage />) },
 
   // Broker workspace: the shell stays mounted and only the page inside it changes
   {
