@@ -12,6 +12,7 @@ import { ToMainSite } from './ToMainSite'
 const LoginPage        = lazy(() => import('@/modules/auth/pages/LoginPage'))
 const RegisterPage     = lazy(() => import('@/modules/auth/pages/RegisterPage'))
 const PrivacyPage      = lazy(() => import('@/modules/legal/PrivacyPage'))
+const GuidePage        = lazy(() => import('@/modules/guide/GuidePage'))
 const AdminPage        = lazy(() => import('@/modules/admin/AdminPage'))
 const PropertySitePage = lazy(() => import('@/modules/property-site/PropertySitePage'))
 const BrokerSitePage   = lazy(() => import('@/modules/broker-site/BrokerSitePage'))
@@ -37,8 +38,9 @@ const routes: RouteObject[] = [
   // Current listing link: /<shortId>/<name>. A bare /<uuid> is an older link. Workspace routes like /properties/new are more specific and win.
   { path: '/:shortId/:name?', element: withSuspense(<PropertySitePage />) },
 
-  // Static path, so it is not treated as a listing short id.
+  // Static paths, so they are not treated as listing short ids.
   { path: '/privacy', element: withSuspense(<PrivacyPage />) },
+  { path: '/guide', element: withSuspense(<GuidePage />) },
 
   // FindHouse staff: adds the numbers brokers may register with. Has its own sign-in (an admin secret).
   { path: '/admin', element: withSuspense(<AdminPage />) },

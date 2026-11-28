@@ -43,7 +43,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             </ol>
           </div>
 
-          <p className={styles.footnote}>© FindHouse · <Link to="/privacy">Privacy</Link></p>
+          <p className={styles.footnote}>© FindHouse · <Link to="/guide">Guide</Link> · <Link to="/privacy">Privacy</Link></p>
         </div>
       </aside>
 
@@ -55,6 +55,7 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           </div>
 
           {children}
+          <p className={styles.guide}>New here? <Link to="/guide">Read the quick start guide</Link></p>
           <p className={styles.legal}><Link to="/privacy">Privacy policy</Link></p>
         </div>
       </main>

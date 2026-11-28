@@ -128,6 +128,7 @@ Deno.serve(async (req: Request) => {
  * Builds the listing from what the broker has sent, taking in whatever else arrives, until all of these hold:
  * OPEN_MS have passed since "done", no photo is still downloading, and nothing new arrived since the last look.
  * Then the submission closes (later messages start the next one) and the broker gets the links.
+ * The first thing the broker hears is a short note that the link is on its way.
  */
 async function build(session: Session): Promise<void> {
   const startedAt = Date.now()
@@ -142,6 +143,8 @@ async function build(session: Session): Promise<void> {
   let previewedAt = -1
 
   try {
+    await sendText(session.sender_phone, "Got it. We'll send your website link shortly.", false)
+
     while (true) {
       const messages = await getSessionMessages(db, session.id)
       const open = elapsed() < OPEN_MS

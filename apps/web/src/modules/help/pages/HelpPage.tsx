@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { BookOpen, Camera, ChevronDown, CircleCheck, ClipboardList, MessageCircle, Send } from 'lucide-react'
+import { BookOpen, Camera, ChevronDown, CircleCheck, ClipboardList, Compass, MessageCircle, Send } from 'lucide-react'
 import { Badge } from '@/shared/components/Badge'
 import { Card, CardHeader, } from '@/shared/components/Card'
 import { Item, Reveal } from '@/shared/components/Motion'
@@ -92,6 +92,19 @@ export default function HelpPage() {
                   <p>{f.a}</p>
                 </details>
               ))}
+            </div>
+          </Card>
+        </Item>
+
+        <Item>
+          <Card padded>
+            <div className={styles.contact}>
+              <span className={styles.stepIcon} aria-hidden="true"><Compass size={18} /></span>
+              <div className={styles.contactText}>
+                <p className={styles.stepTitle}>Quick start guide</p>
+                <p className={styles.stepText}>Every step from WhatsApp to a shared listing, with screenshots. Send it to tenants too: it has a page for them.</p>
+              </div>
+              <Link to="/guide" className={styles.contactLink}>Open guide</Link>
             </div>
           </Card>
         </Item>
