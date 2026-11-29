@@ -81,14 +81,6 @@
 .footnote { font-size: var(--text-sm); color: var(--color-fg3); }
 .footnote a { color: inherit; }
 
-.guide {
-  margin-top: 24px;
-  color: var(--color-fg3);
-  font-size: var(--text-sm);
-  text-align: center;
-}
-.guide a { color: var(--color-accent); font-weight: 600; text-underline-offset: 2px; }
-
 .legal { display: none; }
 
 @media (max-width: 900px) {

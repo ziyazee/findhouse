@@ -1,5 +1,5 @@
 import { type ReactNode } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { Camera, Link2, Send } from 'lucide-react'
 import logoMark from '@/assets/logo-mark.png'
 import styles from './AuthLayout.module.css'
@@ -15,8 +15,6 @@ const STEPS = [
 ]
 
 export function AuthLayout({ children }: AuthLayoutProps) {
-  const onRegister = useLocation().pathname.startsWith('/register')
-
   return (
     <div className={styles.root}>
       <aside className={styles.brand}>
@@ -57,7 +55,6 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           </div>
 
           {children}
-          {!onRegister && <p className={styles.guide}>New here? <Link to="/guide">Read the quick start guide</Link></p>}
           <p className={styles.legal}><Link to="/privacy">Privacy policy</Link></p>
         </div>
       </main>
