@@ -3,13 +3,64 @@ import { RESERVED_SUBDOMAINS, subdomainFromName, subdomainProblem } from '../../
 
 // Creates a broker's login. Only for numbers FindHouse staff added in /admin; the name becomes their public site name.
 // Uses the service key to create the Supabase Auth user (public sign-ups stay switched off), links it to the broker row
-// and returns. The browser then signs in with the same number and password.
+// and returns. The browser then signs in with the same number and password. Once registered, the broker gets the
+// approved WhatsApp welcome template; if that fails the registration still stands.
 //
-// Pages environment variables: SUPABASE_SERVICE_ROLE_KEY (encrypted) and VITE_SUPABASE_URL.
+// Pages environment variables: SUPABASE_SERVICE_ROLE_KEY (encrypted) and VITE_SUPABASE_URL; for the welcome message
+// WHATSAPP_ACCESS_TOKEN (encrypted) and WHATSAPP_PHONE_NUMBER_ID, the same values as the Supabase function secrets.
 
 interface Env {
   SUPABASE_SERVICE_ROLE_KEY?: string
   VITE_SUPABASE_URL?: string
+  VITE_SITE_DOMAIN?: string
+  WHATSAPP_ACCESS_TOKEN?: string
+  WHATSAPP_PHONE_NUMBER_ID?: string
+}
+
+export const WELCOME_TEMPLATE = 'findhouse_welcome_message'
+/** Must match the language the template was approved in. */
+export const WELCOME_LANGUAGE = 'en'
+
+/** The WhatsApp Cloud API message that sends the welcome template with the broker's name and public page. */
+export function welcomeMessage(phone: string, name: string, publicUrl: string) {
+  return {
+    messaging_product: 'whatsapp',
+    recipient_type: 'individual',
+    to: phone,
+    type: 'template',
+    template: {
+      name: WELCOME_TEMPLATE,
+      language: { code: WELCOME_LANGUAGE },
+      components: [{
+        type: 'body',
+        parameters: [
+          { type: 'text', parameter_name: 'name', text: name },
+          { type: 'text', parameter_name: 'public_url', text: publicUrl },
+        ],
+      }],
+    },
+  }
+}
+
+async function sendWelcome(env: Env, phone: string, name: string): Promise<void> {
+  if (!env.WHATSAPP_ACCESS_TOKEN || !env.WHATSAPP_PHONE_NUMBER_ID) {
+    console.warn('[register] WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID is not set — no welcome message sent')
+    return
+  }
+  const domain = (env.VITE_SITE_DOMAIN ?? '').trim().toLowerCase() || 'findhouse.in'
+  const publicUrl = `https://${subdomainFromName(name)}.${domain}`
+  try {
+    const res = await fetch(`https://graph.facebook.com/v21.0/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(welcomeMessage(phone, name, publicUrl)),
+    })
+    const answer = await res.text()
+    if (!res.ok) console.error(`[register] Welcome message to ${phone} refused: ${res.status} ${answer}`)
+    else console.log(`[register] Welcome message to ${phone} accepted: ${answer}`)
+  } catch (err) {
+    console.error(`[register] Welcome message to ${phone} failed`, err)
+  }
 }
 
 export const PASSWORD_MIN = 8
@@ -55,7 +106,7 @@ const REFUSALS: Record<string, number> = {
   not_invited: 403, not_active: 403, already_registered: 409, name_taken: 409,
 }
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   if (!env.SUPABASE_SERVICE_ROLE_KEY || !env.VITE_SUPABASE_URL) return json({ code: 'unavailable' }, 503)
 
   const parsed = parseRegistration(await request.json().catch(() => null))
@@ -98,6 +149,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       if (outcome === 'unavailable') return json({ code: 'unavailable', detail: why('link', link.status, linkText) }, 500)
       return json({ code: outcome }, REFUSALS[outcome] ?? 400)
     }
+    waitUntil(sendWelcome(env, parsed.phone, parsed.name))
     return json({ ok: true, subdomain: subdomainFromName(parsed.name) }, 201)
   } catch (err) {
     console.error('[register] failed', err)

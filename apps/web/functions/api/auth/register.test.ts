@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseRegistration } from './register'
+import { parseRegistration, welcomeMessage } from './register'
 
 const ok = { phone: '+91 98765 43210', name: ' Rubbing ', password: 'long-enough-pass' }
 
@@ -20,5 +20,17 @@ describe('parseRegistration', () => {
     [null, 'invalid_phone'],
   ])('refuses %j', (body, code) => {
     expect(parseRegistration(body)).toEqual({ code })
+  })
+})
+
+describe('welcomeMessage', () => {
+  it('fills the approved template with the broker name and public page', () => {
+    const message = welcomeMessage('919876543210', 'Ravi Homes', 'https://ravi-homes.findhouse.in')
+    expect(message.to).toBe('919876543210')
+    expect(message.template.name).toBe('findhouse_welcome_message')
+    expect(message.template.components[0].parameters).toEqual([
+      { type: 'text', parameter_name: 'name', text: 'Ravi Homes' },
+      { type: 'text', parameter_name: 'public_url', text: 'https://ravi-homes.findhouse.in' },
+    ])
   })
 })
