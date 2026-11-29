@@ -4,7 +4,7 @@
 
 CREATE TABLE public.whatsapp_gate_replies (
   phone   text NOT NULL,
-  kind    text NOT NULL CHECK (kind IN ('not_onboarded', 'not_registered')),
+  kind    text NOT NULL CHECK (kind IN ('not_onboarded', 'not_registered', 'welcome')),
   sent_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (phone, kind)
 );

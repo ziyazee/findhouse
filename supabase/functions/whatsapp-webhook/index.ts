@@ -1,5 +1,5 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
-import { classifyMessage } from '../_shared/messageClassifier.ts'
+import { classifyMessage, isHello } from '../_shared/messageClassifier.ts'
 import {
   getOpenSession,
   recordMessage,
@@ -111,7 +111,7 @@ Team FindHouse`
  * Sends this notice the first time only. The claim is released if WhatsApp rejects the send,
  * so a later message can try again. A second message after a successful send stays silent.
  */
-async function replyOnce(phone: string, kind: 'not_onboarded' | 'not_registered', text: string) {
+async function replyOnce(phone: string, kind: 'not_onboarded' | 'not_registered' | 'welcome', text: string) {
   const { data, error } = await db.rpc('claim_gate_reply', { notice_phone: phone, notice_kind: kind })
   if (error) throw new Error(`[webhook] Could not claim ${kind} for ${phone}: ${error.message}`)
   if (data !== true) {
@@ -125,6 +125,42 @@ async function replyOnce(phone: string, kind: 'not_onboarded' | 'not_registered'
     await db.from('whatsapp_gate_replies').delete().eq('phone', phone).eq('kind', kind)
     throw err
   }
+}
+
+/** The broker's public page. Subdomain when they have one, otherwise the /b/<id> fallback. */
+function brokerPageUrl(broker: { id: string; subdomain: string | null }): string {
+  const domain = Deno.env.get('SITE_DOMAIN') || 'findhouse.in'
+  if (broker.subdomain) return `https://${broker.subdomain}.${domain}`
+  const app = (Deno.env.get('APP_URL') || `https://${domain}`).replace(/\/+$/, '')
+  return `${app}/b/${broker.id}`
+}
+
+function welcomeText(broker: { name: string; id: string; subdomain: string | null }): string {
+  const name = broker.name || 'there'
+  return `Hi ${name}!
+
+Welcome to *FindHouse* 🏡
+
+We're excited to have you on board!
+
+Your account is all set. Creating a listing takes just a minute:
+
+📸 Step 1: Send the media
+Photos and videos of the property.
+
+📝 Step 2: Send the details
+A rough message is fine: rent or price, location, size, furnishing, floor and anything else.
+
+✅ Step 3: Send "done"
+Once everything has finished uploading.
+
+We will reply with your listing page link and a link to manage it.
+
+⚠️ Important: wait until all your photos show as sent before you type "done", so none are missed.
+
+🌐 Your FindHouse Page: ${brokerPageUrl(broker)}
+
+Team FindHouse 🏡`
 }
 
 function logDeliveryStatus(s: WAStatus) {
@@ -168,6 +204,9 @@ async function handleMessage(msg: WAMessage) {
   // ── 3. Classify ──────────────────────────────────────────────────────────
   const classification = classifyMessage(msg)
   console.log(`[webhook] Classification: ${classification}`)
+
+  // First hello from a registered broker. A later hi does not send it again, and the hello is not a listing.
+  if (isHello(msg.text?.body ?? '')) await replyOnce(fromNumber, 'welcome', welcomeText(broker))
 
   // ── 4. Decide: keep it, build, or ignore (see _shared/conversation.ts) ───
   const open = await getOpenSession(db, brokerId)

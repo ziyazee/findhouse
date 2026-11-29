@@ -10,6 +10,10 @@ export interface ResolvedBroker {
   trialUsed: boolean
   /** True once the broker has finished registration (brokers.auth_user_id is set). */
   registered: boolean
+  /** Name chosen at registration. Empty until then. */
+  name: string
+  /** Public site label, for https://<subdomain>.<SITE_DOMAIN>. */
+  subdomain: string | null
 }
 
 /**
@@ -26,7 +30,7 @@ export async function resolveBroker(
 ): Promise<ResolvedBroker | null> {
   const { data, error } = await db
     .from('brokers')
-    .select('id, status, plan, trial_used_at, auth_user_id')
+    .select('id, status, plan, trial_used_at, auth_user_id, name, subdomain')
     .eq('phone', phone)
     .maybeSingle()
 
@@ -39,5 +43,7 @@ export async function resolveBroker(
     plan: data.plan === 'trial' ? 'trial' : 'paid',
     trialUsed: data.trial_used_at != null,
     registered: data.auth_user_id != null,
+    name: typeof data.name === 'string' ? data.name.trim() : '',
+    subdomain: typeof data.subdomain === 'string' && data.subdomain ? data.subdomain : null,
   }
 }

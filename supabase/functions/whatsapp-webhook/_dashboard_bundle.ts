@@ -48,7 +48,7 @@ interface ParsedMessage {
   caption: string | null; waMediaId: string | null; mimeType: string | null
   receivedAt: Date
 }
-interface ResolvedBroker { id: string; status: BrokerStatus; plan: Plan; trialUsed: boolean; registered: boolean }
+interface ResolvedBroker { id: string; status: BrokerStatus; plan: Plan; trialUsed: boolean; registered: boolean; name: string; subdomain: string | null }
 
 // ── Conversation (copy of decide in _shared/conversation.ts) ──────────────────
 
@@ -79,6 +79,12 @@ const GREETING_PATTERNS = [
   /^(howdy|greetings|sup|yo)[\s!.,]*$/i,
   /^(ok|okay|k|fine|sure|noted|thanks|thank you|thx|ty)[\s!.,]*$/i,
 ]
+
+/** A hello, not an acknowledgement like "ok" or "thanks". Matches isHello in _shared/messageClassifier.ts. */
+function isHello(text: string): boolean {
+  const trimmed = text.trim()
+  return GREETING_PATTERNS.slice(0, 4).some((pattern) => pattern.test(trimmed))
+}
 
 function classifyMessage(message: WAMessage): MessageClassification {
   if (message.type !== 'text') return 'PROPERTY_INFO'
@@ -211,7 +217,7 @@ async function uploadToR2(key: string, body: Uint8Array, contentType: string): P
 
 /** Invite-only: finds the broker FindHouse added in the admin page. Null when the number was never added. */
 async function resolveBroker(db: SupabaseClient, phone: string): Promise<ResolvedBroker | null> {
-  const { data, error: selectError } = await db.from('brokers').select('id, status, plan, trial_used_at, auth_user_id').eq('phone', phone).maybeSingle()
+  const { data, error: selectError } = await db.from('brokers').select('id, status, plan, trial_used_at, auth_user_id, name, subdomain').eq('phone', phone).maybeSingle()
   if (selectError) throw new Error(`[brokerManager] Could not read broker for ${phone}: ${selectError.message}`)
   if (!data) return null
   return {
@@ -220,6 +226,8 @@ async function resolveBroker(db: SupabaseClient, phone: string): Promise<Resolve
     plan: data.plan === 'trial' ? 'trial' : 'paid',
     trialUsed: data.trial_used_at != null,
     registered: data.auth_user_id != null,
+    name: typeof data.name === 'string' ? data.name.trim() : '',
+    subdomain: typeof data.subdomain === 'string' && data.subdomain ? data.subdomain : null,
   }
 }
 
@@ -344,8 +352,43 @@ https://findhouse.in/register
 
 Team FindHouse`
 
+function brokerPageUrl(broker: { id: string; subdomain: string | null }): string {
+  const domain = Deno.env.get('SITE_DOMAIN') || 'findhouse.in'
+  if (broker.subdomain) return `https://${broker.subdomain}.${domain}`
+  const app = (Deno.env.get('APP_URL') || `https://${domain}`).replace(/\/+$/, '')
+  return `${app}/b/${broker.id}`
+}
+
+function welcomeText(broker: { name: string; id: string; subdomain: string | null }): string {
+  const name = broker.name || 'there'
+  return `Hi ${name}!
+
+Welcome to *FindHouse* 🏡
+
+We're excited to have you on board!
+
+Your account is all set. Creating a listing takes just a minute:
+
+📸 Step 1: Send the media
+Photos and videos of the property.
+
+📝 Step 2: Send the details
+A rough message is fine: rent or price, location, size, furnishing, floor and anything else.
+
+✅ Step 3: Send "done"
+Once everything has finished uploading.
+
+We will reply with your listing page link and a link to manage it.
+
+⚠️ Important: wait until all your photos show as sent before you type "done", so none are missed.
+
+🌐 Your FindHouse Page: ${brokerPageUrl(broker)}
+
+Team FindHouse 🏡`
+}
+
 /** First send only. The claim is released if WhatsApp rejects it, so a later message can try again. */
-async function replyOnce(phone: string, kind: 'not_onboarded' | 'not_registered', text: string) {
+async function replyOnce(phone: string, kind: 'not_onboarded' | 'not_registered' | 'welcome', text: string) {
   const { data, error } = await db.rpc('claim_gate_reply', { notice_phone: phone, notice_kind: kind })
   if (error) throw new Error(`[webhook] Could not claim ${kind} for ${phone}: ${error.message}`)
   if (data !== true) { console.log(`[webhook] ${kind} already sent to ${phone}`); return }
@@ -379,6 +422,9 @@ async function handleMessage(msg: WAMessage) {
 
   const classification = classifyMessage(msg)
   console.log(`[webhook] Classification: ${classification}`)
+
+  // First hello from a registered broker. A later hi does not send it again, and the hello is not a listing.
+  if (isHello(msg.text?.body ?? '')) await replyOnce(fromNumber, 'welcome', welcomeText(broker))
 
   const open = await getOpenSession(db, brokerId)
   const session: SessionState = !open ? 'none' : open.status === 'PROCESSING' ? 'processing' : 'collecting'

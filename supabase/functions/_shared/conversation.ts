@@ -1,6 +1,6 @@
 // What the WhatsApp number does with each message, and the "ready" message process-submission sends back.
 // Pure: no database or network, so whatsapp-webhook and process-submission share it (and their dashboard bundles
-// carry a copy of it; keep them in step). The webhook itself never replies.
+// carry a copy of it; keep them in step). The webhook replies on its own only for the one-time gate messages.
 
 export type Plan = 'trial' | 'paid'
 export type Classification = 'GREETING' | 'DONE' | 'PROPERTY_INFO' | 'OTHER'
