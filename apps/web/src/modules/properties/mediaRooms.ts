@@ -2,7 +2,8 @@ import { titleCase } from '@/shared/format'
 
 /** The rooms the photo classifier tags, in the order the room picker offers them. */
 export const ROOM_CATEGORIES = [
-  'LIVING_ROOM', 'BEDROOM', 'KITCHEN', 'BATHROOM', 'BALCONY', 'EXTERIOR', 'FLOOR_PLAN', 'AMENITIES', 'PARKING', 'OTHER',
+  'LIVING_ROOM', 'DINING', 'BEDROOM', 'KITCHEN', 'BATHROOM', 'LAUNDRY', 'BALCONY', 'EXTERIOR', 'FLOOR_PLAN', 'AMENITIES',
+  'PARKING', 'OTHER',
 ]
 
 const MAX_ROOM_NAME = 30

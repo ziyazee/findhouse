@@ -20,13 +20,13 @@ interface ClassifiedMediaItem {
 }
 
 const CATEGORY_ORDER = [
-  'EXTERIOR', 'LIVING_ROOM', 'BEDROOM', 'KITCHEN',
-  'BATHROOM', 'BALCONY', 'AMENITIES', 'PARKING', 'FLOOR_PLAN', 'OTHER',
+  'EXTERIOR', 'LIVING_ROOM', 'DINING', 'BEDROOM', 'KITCHEN',
+  'BATHROOM', 'LAUNDRY', 'BALCONY', 'AMENITIES', 'PARKING', 'FLOOR_PLAN', 'OTHER',
 ] as const
 
 const CATEGORY_LABELS: Record<string, string> = {
-  EXTERIOR: 'Exterior', LIVING_ROOM: 'Living Room', BEDROOM: 'Bedroom',
-  KITCHEN: 'Kitchen',   BATHROOM: 'Bathroom',       BALCONY: 'Balcony',
+  EXTERIOR: 'Exterior', LIVING_ROOM: 'Living Room', DINING: 'Dining',   BEDROOM: 'Bedroom',
+  KITCHEN: 'Kitchen',   BATHROOM: 'Bathroom',       LAUNDRY: 'Laundry', BALCONY: 'Balcony',
   AMENITIES: 'Amenities', PARKING: 'Parking',       FLOOR_PLAN: 'Floor Plan',
   OTHER: 'Other',
 }

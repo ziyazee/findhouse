@@ -78,11 +78,15 @@ describe('listingContent', () => {
       makeMedia({ id: 'bal', displayOrder: 8, category: 'BALCONY' }),
       makeMedia({ id: 'bath', displayOrder: 9, category: 'BATHROOM' }),
       makeMedia({ id: 'liv', displayOrder: 10, category: 'LIVING_ROOM' }),
+      makeMedia({ id: 'wash', displayOrder: 11, category: 'LAUNDRY' }),
+      makeMedia({ id: 'din', displayOrder: 12, category: 'DINING' }),
     ]
     const photos = galleryMedia(media)
-    expect(photos.map((m) => m.id)).toEqual(['liv', 'bed1', 'bed2', 'bath', 'kit2', 'kit1', 'bal', 'ext', 'park', 'odd', 'new'])
+    expect(photos.map((m) => m.id)).toEqual([
+      'liv', 'din', 'bed1', 'bed2', 'bath', 'kit2', 'kit1', 'wash', 'bal', 'ext', 'park', 'odd', 'new',
+    ])
     expect(galleryGroups(photos).map((g) => g.label)).toEqual([
-      'Living room', 'Bedroom', 'Bathroom', 'Kitchen', 'Balcony', 'Exterior', 'Parking', 'Others',
+      'Living room', 'Dining', 'Bedroom', 'Bathroom', 'Kitchen', 'Laundry', 'Balcony', 'Exterior', 'Parking', 'Others',
     ])
   })
 

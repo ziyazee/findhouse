@@ -25,15 +25,15 @@ export function groupLabel(m: PropertyMedia) {
   return isVideo(m) ? 'Videos' : roomLabel(m) ?? OTHERS
 }
 
-const ROOM_ORDER = ['living room', 'bedroom', 'bathroom', 'kitchen', 'balcony', 'exterior']
+const ROOM_ORDER = ['living room', 'dining', 'bedroom', 'bathroom', 'kitchen', 'laundry', 'balcony', 'exterior']
 const roomRank = (room: string) => {
   const i = ROOM_ORDER.indexOf(room.toLowerCase())
   return i >= 0 ? i : room === OTHERS ? ROOM_ORDER.length + 1 : ROOM_ORDER.length
 }
 
 /**
- * Everything the gallery shows: photos grouped by room in a fixed order (living room, bedroom, bathroom, kitchen,
- * balcony, exterior, any other named room, then "Others"), then videos. Within a room the cover leads, then the
+ * Everything the gallery shows: photos grouped by room in a fixed order (living room, dining, bedroom, bathroom,
+ * kitchen, laundry, balcony, exterior, any other named room, then "Others"), then videos. Within a room the cover leads, then the
  * broker's order; other named rooms keep the order of their first photo.
  */
 export function galleryMedia(media: PropertyMedia[]) {

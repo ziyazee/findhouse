@@ -10,7 +10,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 interface ImageInput { id: string; base64: string; mimeType: string }
 
 type ImageCategory =
-  | 'COVER' | 'LIVING_ROOM' | 'BEDROOM' | 'KITCHEN' | 'BATHROOM'
+  | 'COVER' | 'LIVING_ROOM' | 'DINING' | 'BEDROOM' | 'KITCHEN' | 'BATHROOM' | 'LAUNDRY'
   | 'BALCONY' | 'EXTERIOR' | 'FLOOR_PLAN' | 'AMENITIES' | 'PARKING' | 'OTHER'
 
 interface ImageClassification {
@@ -27,7 +27,7 @@ interface ClassificationResult {
 // ── Image classifier ──────────────────────────────────────────────────────────
 
 const VALID_CATEGORIES: ImageCategory[] = [
-  'COVER', 'LIVING_ROOM', 'BEDROOM', 'KITCHEN', 'BATHROOM',
+  'COVER', 'LIVING_ROOM', 'DINING', 'BEDROOM', 'KITCHEN', 'BATHROOM', 'LAUNDRY',
   'BALCONY', 'EXTERIOR', 'FLOOR_PLAN', 'AMENITIES', 'PARKING', 'OTHER',
 ]
 
@@ -57,16 +57,18 @@ const RESPONSE_SCHEMA = {
 const SYSTEM_PROMPT = `You are a real estate image classifier. You receive property images and return structured JSON.
 
 CATEGORIES (use exactly one per image):
-- BEDROOM: bedroom with bed visible
+- BEDROOM: any room with a bed visible, even if a wardrobe, desk or window is the main subject
 - LIVING_ROOM: living/sitting room (sofas, coffee table, TV area)
+- DINING: dining table with chairs, including a dining corner of a living room
 - KITCHEN: kitchen area; classify as KITCHEN even if only partially visible
-- BATHROOM: bathroom, toilet, shower or bath area
+- BATHROOM: any photo showing a toilet, shower, bathtub or wash basin in a tiled wet area
+- LAUNDRY: washing machine, dryer or utility area
 - BALCONY: balcony, terrace or outdoor area attached to a unit
 - EXTERIOR: building facade, entrance, street view, garden, compound
 - FLOOR_PLAN: architectural drawing or floor plan diagram
 - AMENITIES: gym, pool, clubhouse, playground or shared facilities
 - PARKING: parking space, garage, carport
-- OTHER: image does not clearly fit any category above
+- OTHER: last resort, only when the image shows none of the rooms above
 
 COVER: After classifying all images, choose ONE as the best property cover.
 - Prefer clear, well-lit EXTERIOR or LIVING_ROOM images.
@@ -75,6 +77,8 @@ COVER: After classifying all images, choose ONE as the best property cover.
 
 Rules:
 - Do NOT classify a bedroom as LIVING_ROOM just because it has a sofa or television.
+- Each image is preceded by a line "Image id: <id>". Classify each image under the id written directly before it.
+- The category must agree with the description: a description naming a bedroom means BEDROOM.
 - Confidence is your probability estimate (0.0 to 1.0).
 - Description must be factual and short (max 12 words). Do not invent details not visible.
 - Preserve each image_id exactly as given.`
@@ -87,8 +91,11 @@ async function classifyImages(images: ImageInput[]): Promise<ClassificationResul
   const maxRetries  = 2
 
   const userContent: unknown[] = [
-    { type: 'text', text: `Classify these ${images.length} property image${images.length > 1 ? 's' : ''}. The image_ids in order are: ${images.map((i) => i.id).join(', ')}. Return a classification for each image_id exactly as given.` },
-    ...images.map((img) => ({ type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.base64}`, detail: 'low' } })),
+    { type: 'text', text: `Classify these ${images.length} property image${images.length > 1 ? 's' : ''}. Each one follows its "Image id:" line. Return one classification per image_id.` },
+    ...images.flatMap((img) => [
+      { type: 'text', text: `Image id: ${img.id}` },
+      { type: 'image_url', image_url: { url: `data:${img.mimeType};base64,${img.base64}`, detail: 'low' } },
+    ]),
   ]
 
   let lastError: Error | null = null
