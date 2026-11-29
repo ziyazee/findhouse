@@ -32,9 +32,9 @@ const roomRank = (room: string) => {
 }
 
 /**
- * Everything the gallery shows: photos grouped by room in a fixed order (living room, dining, bedroom, bathroom,
- * kitchen, laundry, balcony, exterior, any other named room, then "Others"), then videos. Within a room the cover leads, then the
- * broker's order; other named rooms keep the order of their first photo.
+ * Everything the gallery shows: videos first, then photos grouped by room in a fixed order (living room, dining,
+ * bedroom, bathroom, kitchen, laundry, balcony, exterior, any other named room, then "Others"). Within a room the
+ * cover leads, then the broker's order; other named rooms keep the order of their first photo.
  */
 export function galleryMedia(media: PropertyMedia[]) {
   const ordered = [...media].sort((a, b) => Number(b.isCover) - Number(a.isCover) || a.displayOrder - b.displayOrder)
@@ -44,7 +44,7 @@ export function galleryMedia(media: PropertyMedia[]) {
     rooms.set(room, [...(rooms.get(room) ?? []), m])
   }
   const byRoom = [...rooms].sort(([a], [b]) => roomRank(a) - roomRank(b))
-  return [...byRoom.flatMap(([, photos]) => photos), ...ordered.filter(isVideo)]
+  return [...ordered.filter(isVideo), ...byRoom.flatMap(([, photos]) => photos)]
 }
 
 export interface GalleryGroup { label: string; start: number; count: number }
@@ -87,12 +87,13 @@ export interface GalleryRow {
 
 /** A last row at least this much wider than tall overall still fills the width without looking blown up. */
 const LANDSCAPE = 1.2
+const MAX_PER_ROW = 2
 
 /**
  * Rows for a gallery that never crops. Photos in a row share one height and fill the width, each as wide as its
  * shape needs, so a row's height is the width divided by the sum of its aspect ratios (width / height). Rows are
- * filled until that sum is as close to `target` as it gets: a higher target makes shorter rows. A last row under
- * half full joins the row above rather than standing alone as a sliver.
+ * filled until that sum is as close to `target` as it gets, with at most two photos: a higher target makes shorter
+ * rows. A last row under half full joins the row above when there's room, rather than standing alone as a sliver.
  */
 export function justifiedRows(ratios: number[], target: number): GalleryRow[] {
   const rows: { items: number[]; sum: number }[] = []
@@ -106,13 +107,13 @@ export function justifiedRows(ratios: number[], target: number): GalleryRow[] {
     if (row.items.length && row.sum + r - target > target - row.sum) flush()
     row.items.push(i)
     row.sum += r
-    if (row.sum >= target) flush()
+    if (row.sum >= target || row.items.length === MAX_PER_ROW) flush()
   })
   flush()
   const last = rows[rows.length - 1]
-  if (rows.length > 1 && last.sum < target / 2) {
+  const prev = rows[rows.length - 2]
+  if (prev && last.sum < target / 2 && prev.items.length + last.items.length <= MAX_PER_ROW) {
     rows.pop()
-    const prev = rows[rows.length - 1]
     prev.items.push(...last.items)
     prev.sum += last.sum
   }

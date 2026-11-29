@@ -34,7 +34,7 @@ describe('listingContent', () => {
     expect(photoAlt(makeMedia({ category: null }), 'Sea view flat')).toBe('Sea view flat')
   })
 
-  it('puts the cover first, keeps the broker order and puts videos last', () => {
+  it('puts videos first, then the cover, then the broker order', () => {
     const media = [
       makeMedia({ id: 'a', displayOrder: 0 }),
       makeMedia({ id: 'v', displayOrder: 1, mediaType: 'video' }),
@@ -43,12 +43,12 @@ describe('listingContent', () => {
       makeMedia({ id: 'w', displayOrder: 4, mediaType: 'video', isCover: true }),
     ]
     const items = galleryMedia(media)
-    expect(items.map((m) => m.id)).toEqual(['c', 'a', 'b', 'w', 'v'])
+    expect(items.map((m) => m.id)).toEqual(['w', 'v', 'c', 'a', 'b'])
     expect(galleryGroups(items)).toEqual([
-      { label: 'Others', start: 0, count: 3 },
-      { label: 'Videos', start: 3, count: 2 },
+      { label: 'Videos', start: 0, count: 2 },
+      { label: 'Others', start: 2, count: 3 },
     ])
-    expect(photoAlt(items[3], 'Sea view flat')).toBe('Video, Sea view flat')
+    expect(photoAlt(items[0], 'Sea view flat')).toBe('Video, Sea view flat')
   })
 
   it('counts photos and videos for labels', () => {
@@ -90,10 +90,11 @@ describe('listingContent', () => {
     ])
   })
 
-  it('fills rows with whole photos, pairing landscapes and grouping portraits in threes', () => {
+  it('fills rows with whole photos, never more than two to a row', () => {
     const items = (rows: { items: number[] }[]) => rows.map((r) => r.items)
     expect(items(justifiedRows([4 / 3, 4 / 3, 4 / 3, 4 / 3], 2))).toEqual([[0, 1], [2, 3]])
-    expect(items(justifiedRows([0.75, 0.75, 0.75], 2))).toEqual([[0, 1, 2]])
+    expect(items(justifiedRows([0.75, 0.75, 0.75], 2))).toEqual([[0, 1], [2]])
+    expect(items(justifiedRows([0.75, 0.75, 0.75, 0.75, 0.75], 3))).toEqual([[0, 1], [2, 3], [4]])
     // A wide panorama already fills a row.
     expect(items(justifiedRows([2.5, 4 / 3, 4 / 3], 2))).toEqual([[0], [1, 2]])
   })
@@ -102,8 +103,12 @@ describe('listingContent', () => {
     expect(justifiedRows([4 / 3, 9 / 16], 2)).toEqual([{ items: [0, 1], span: 1 }])
   })
 
-  it('folds a sliver of a last row into the row above', () => {
-    expect(justifiedRows([4 / 3, 4 / 3, 0.75], 2)).toEqual([{ items: [0, 1, 2], span: 1 }])
+  it('folds a sliver of a last row into the row above only when that row has room', () => {
+    expect(justifiedRows([2.5, 0.75], 3)).toEqual([{ items: [0, 1], span: 1 }])
+    expect(justifiedRows([4 / 3, 4 / 3, 0.75], 2)).toEqual([
+      { items: [0, 1], span: 1 },
+      { items: [2], span: 0.375 },
+    ])
   })
 
   it('keeps a short last row at the usual height unless it is landscape-shaped', () => {
