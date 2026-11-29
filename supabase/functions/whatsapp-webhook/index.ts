@@ -4,9 +4,11 @@ import {
   getOpenSession,
   recordMessage,
   setMediaResult,
+  saveArrivalRoom,
   finalizeSession,
   isDuplicate,
 } from '../_shared/sessionManager.ts'
+import { classifyPhoto } from '../_shared/imageClassifier.ts'
 import {
   verifyWebhookSignature,
   downloadWAMedia,
@@ -239,29 +241,52 @@ async function handleMessage(msg: WAMessage) {
   }
   console.log(`[webhook] Message ${msg.id} recorded in ${recorded.status} submission ${recorded.id}`)
 
-  // ── 6. Fetch the photo or video ──────────────────────────────────────────
-  if (waMediaId) await storeMedia(msg.id, recorded.id, waMediaId)
+  // ── 6. Fetch the photo or video, then sort a photo into its room ─────────
+  if (waMediaId) {
+    const stored = await storeMedia(msg.id, recorded.id, waMediaId)
+    if (stored && msg.type === 'image') runInBackground(sortPhoto(msg.id, stored))
+  }
 
   // ── 7. "done": build now. The submission keeps taking messages until the reply goes out ─────────────────────
   if (decision.finalize && recorded.status === 'COLLECTING') await buildListing(recorded.id)
 }
 
-/** Copies a photo or video from WhatsApp to storage, trying twice. Its message is marked ready or failed either way. */
-async function storeMedia(waMessageId: string, sessionId: string, waMediaId: string) {
-  let stored: { path: string; bytes: number } | null = null
+interface StoredMedia { path: string; data: Uint8Array; mimeType: string }
+
+/**
+ * Copies a photo or video from WhatsApp to storage, trying twice. Its message is marked ready or failed either way.
+ * Returns the stored file, still in memory, so a photo can be sorted without downloading it again.
+ */
+async function storeMedia(waMessageId: string, sessionId: string, waMediaId: string): Promise<StoredMedia | null> {
+  let stored: StoredMedia | null = null
   for (let attempt = 1; attempt <= 2 && !stored; attempt++) {
     try {
       const { bytes, mimeType } = await downloadWAMedia(waMediaId)
       const path = `submissions/${sessionId}/${waMessageId}.${mimeToExtension(mimeType)}`
       const result = await uploadToR2(path, bytes, mimeType)
-      if (result.success) stored = { path, bytes: bytes.length }
+      if (result.success) stored = { path, data: bytes, mimeType }
       else console.warn(`[webhook] Media upload failed (attempt ${attempt}): ${result.error}`)
     } catch (err) {
       console.warn(`[webhook] Media download failed (attempt ${attempt}): ${err}`)
     }
   }
-  await setMediaResult(db, waMessageId, stored)
-  console.log(`[webhook] Media for ${waMessageId} ${stored ? `stored at ${stored.path} (${stored.bytes} bytes)` : 'failed'}`)
+  await setMediaResult(db, waMessageId, stored && { path: stored.path, bytes: stored.data.length })
+  console.log(`[webhook] Media for ${waMessageId} ${stored ? `stored at ${stored.path} (${stored.data.length} bytes)` : 'failed'}`)
+  return stored
+}
+
+/**
+ * Sorts a stored photo into its room. Never throws: if it fails, the photo stays without a room and classify-images
+ * sorts it at the end of the build or in its next sweep.
+ */
+async function sortPhoto(waMessageId: string, photo: StoredMedia) {
+  try {
+    const room = await classifyPhoto({ bytes: photo.data, mimeType: photo.mimeType })
+    await saveArrivalRoom(db, waMessageId, photo.path, room)
+    console.log(`[webhook] Photo ${waMessageId} is ${room.category} (${room.confidence})`)
+  } catch (err) {
+    console.warn(`[webhook] Could not sort photo ${waMessageId}, left for classify-images: ${err}`)
+  }
 }
 
 /** Moves the submission to PROCESSING and starts process-submission, which builds the listing and replies. */

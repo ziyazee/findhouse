@@ -85,16 +85,20 @@ export interface ExtractedProperty {
   propertyType: string
   listingType: 'sale' | 'rent'
   price: number | null
+  deposit: number | null
   location: string | null
   locality: string | null
   bedrooms: number | null
   bathrooms: number | null
+  balconies: number | null
   builtUpArea: number | null
   carpetArea: number | null
   furnishing: string | null
   floor: string | null
   totalFloors: number | null
   parking: string | null
+  moveInDate: string | null
   amenities: string[]
   description: string | null
+  other: Record<string, unknown> | null
 }

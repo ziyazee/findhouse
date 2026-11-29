@@ -3,7 +3,7 @@
  * Handles media download and outbound message sending.
  */
 
-const WA_API_BASE = 'https://graph.facebook.com/v19.0'
+const WA_API_BASE = 'https://graph.facebook.com/v21.0'
 
 /** Downloads a media file from WhatsApp CDN and returns its bytes. */
 export async function downloadWAMedia(mediaId: string): Promise<{ bytes: Uint8Array; mimeType: string }> {
@@ -51,6 +51,12 @@ export async function sendWALinkButton(toNumber: string, text: string, label: st
   })
 }
 
+/** WhatsApp wants the full international number as digits only (919876543210): no +, spaces or dashes. */
+export function normalizePhone(phone: string): string | null {
+  const digits = phone.replace(/\D/g, '')
+  return /^[1-9]\d{7,14}$/.test(digits) ? digits : null
+}
+
 async function sendWA(toNumber: string, message: Record<string, unknown>): Promise<void> {
   const accessToken = Deno.env.get('WHATSAPP_ACCESS_TOKEN')
   const phoneNumberId = Deno.env.get('WHATSAPP_PHONE_NUMBER_ID')
@@ -58,6 +64,8 @@ async function sendWA(toNumber: string, message: Record<string, unknown>): Promi
   if (!accessToken || !phoneNumberId) {
     throw new Error('WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID is not set')
   }
+  const to = normalizePhone(toNumber)
+  if (!to) throw new Error(`Not a valid international phone number: "${toNumber}"`)
 
   const res = await fetch(`${WA_API_BASE}/${phoneNumberId}/messages`, {
     method: 'POST',
@@ -68,15 +76,15 @@ async function sendWA(toNumber: string, message: Record<string, unknown>): Promi
     body: JSON.stringify({
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
-      to: toNumber,
+      to,
       ...message,
     }),
   })
 
-  if (!res.ok) {
-    const err = await res.text()
-    throw new Error(`Failed to send WhatsApp message: ${res.status} — ${err}`)
-  }
+  const answer = await res.text()
+  if (!res.ok) throw new Error(`Failed to send WhatsApp message: ${res.status} — ${answer}`)
+  // Accepted is not delivered: the outcome arrives later as a delivery status, which whatsapp-webhook logs.
+  console.log(`[whatsapp] Accepted the message to ${to}: ${answer}`)
 }
 
 /** Verifies the X-Hub-Signature-256 header on an incoming webhook POST. */
@@ -85,7 +93,11 @@ export async function verifyWebhookSignature(
   signatureHeader: string | null,
 ): Promise<boolean> {
   const appSecret = Deno.env.get('WHATSAPP_APP_SECRET')
-  if (!appSecret) return false
+  // Without the secret, messages are accepted unchecked rather than every one rejected.
+  if (!appSecret) {
+    console.warn('[whatsapp] WHATSAPP_APP_SECRET is not set — webhook signatures are not being checked')
+    return true
+  }
   if (!signatureHeader?.startsWith('sha256=')) return false
 
   const encoder = new TextEncoder()

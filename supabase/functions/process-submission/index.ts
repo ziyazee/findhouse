@@ -10,6 +10,7 @@ import {
 import { listingUrl } from '../_shared/conversation.ts'
 import { isDoneText } from '../_shared/messageClassifier.ts'
 import { sendWAMessage, sendWALinkButton } from '../_shared/whatsappClient.ts'
+import { pickCover } from '../_shared/coverPhoto.ts'
 import type { ExtractedProperty } from '../_shared/types.ts'
 
 const db = createClient(
@@ -24,6 +25,8 @@ const SITE_DOMAIN = Deno.env.get('SITE_DOMAIN') || 'findhouse.in'
 const OPEN_MS = 30_000
 /** A photo still downloading this long after it reached us is given up on. */
 const MEDIA_WAIT_MS = 60_000
+/** The webhook sorts each photo into its room as it arrives; one without a room this long after is sorted at the end. */
+const SORT_WAIT_MS = 45_000
 /** Everything, reply included, has to fit in the edge function's time limit (150 s on the free plan). */
 const BUDGET_MS = 140_000
 /** Time kept back at the end for the preview card and the reply. */
@@ -55,8 +58,8 @@ async function makePreviewCard(propertyId: string, timeoutMs: number): Promise<v
 }
 
 /**
- * Sorts the photos not sorted yet into rooms (the first batch also picks the cover photo). If it fails or runs long
- * we carry on anyway: the reply must not be lost.
+ * Sorts the photos the webhook couldn't. If it fails or runs long we carry on anyway: the reply must not be lost, and
+ * the classify-images sweep sorts whatever is left.
  */
 async function classifyImages(propertyId: string, timeoutMs: number): Promise<void> {
   const res = await fetch(`${SUPABASE_URL}/functions/v1/classify-images`, {
@@ -139,7 +142,7 @@ async function build(session: Session): Promise<void> {
   let extracted: ExtractedProperty | null = null
   let textsRead = 0
   const attached = new Set<string>()
-  let unsorted = false
+  let unsorted = 0
   let previewedAt = -1
 
   try {
@@ -157,27 +160,25 @@ async function build(session: Session): Promise<void> {
       const texts = messages.filter(isDetail).length
       if (texts > textsRead) {
         textsRead = texts
-        extracted = await extractPropertyData(contentOf(messages), SUPABASE_URL)
+        extracted = await extractPropertyData(contentOf(messages))
         property = await saveProperty(session, property, extracted, messages)
       }
 
-      // ── Photos and videos that have finished downloading
+      // ── Photos and videos that have finished downloading, with the rooms the webhook has found so far
       if (property) {
         const fresh = messages.filter(
           (m) => (m.message_type === 'image' || m.message_type === 'video') && m.storage_path && !attached.has(m.storage_path),
         )
         if (fresh.length && await attachMedia(property.id, fresh, attached.size)) {
           for (const m of fresh) attached.add(m.storage_path!)
-          unsorted = unsorted || fresh.some((m) => m.message_type === 'image')
         }
-        // Sorted while the listing is still open, so little is left to do at the end.
-        if (unsorted && left() - FINISH_MS > 5_000) {
-          unsorted = false
-          await classifyImages(property.id, Math.min(110_000, left() - FINISH_MS))
-        }
+        if (attached.size) unsorted = await copyMessageRooms(property.id)
       }
+      const sorting = unsorted > 0 && messages.some(
+        (m) => m.message_type === 'image' && m.storage_path && !m.room && Date.now() - Date.parse(m.recorded_at) < SORT_WAIT_MS,
+      )
 
-      if ((open || downloading) && !outOfTime) {
+      if ((open || downloading || sorting) && !outOfTime) {
         await sleep(POLL_MS)
         continue
       }
@@ -192,7 +193,13 @@ async function build(session: Session): Promise<void> {
         return
       }
 
-      if (previewedAt !== attached.size) {
+      // Photos the webhook couldn't sort are sorted here, once, before the cover is chosen from the rooms.
+      if (unsorted > 0 && left() - FINISH_MS > 5_000) {
+        await classifyImages(property.id, Math.min(60_000, left() - FINISH_MS))
+        unsorted = await copyMessageRooms(property.id)
+      }
+      const coverChanged = await chooseCover(property.id)
+      if (coverChanged || previewedAt !== attached.size) {
         previewedAt = attached.size
         await makePreviewCard(property.id, Math.max(5_000, Math.min(25_000, left() - 10_000)))
       }
@@ -238,25 +245,35 @@ async function saveProperty(
   extracted: ExtractedProperty,
   messages: SessionMessage[],
 ): Promise<{ id: string; short_id: string }> {
+  extracted.title = extracted.title || 'Untitled Property'
+  extracted.propertyType = extracted.propertyType || ''
+  extracted.listingType = extracted.listingType || 'sale'
+  extracted.amenities = extracted.amenities || []
   const mapLink = firstMapsLink(messages)
+  if (mapLink) extracted.other = { ...(extracted.other ?? {}), mapLink }
+  console.log(`[process-submission] Extracted: ${extracted.title}`)
+
   const details = {
     title: extracted.title,
     property_type: extracted.propertyType,
     listing_type: extracted.listingType,
     price: extracted.price,
+    deposit: extracted.deposit,
     location: extracted.location,
     locality: extracted.locality,
     bedrooms: extracted.bedrooms,
     bathrooms: extracted.bathrooms,
+    balconies: extracted.balconies,
     built_up_area: extracted.builtUpArea,
     carpet_area: extracted.carpetArea,
     furnishing: extracted.furnishing,
     floor: extracted.floor,
     total_floors: extracted.totalFloors,
     parking: extracted.parking,
+    move_in_date: extracted.moveInDate,
     amenities: extracted.amenities,
     description: extracted.description,
-    ...(mapLink && { other: { mapLink } }),
+    other: extracted.other ?? {},
     raw_data: extracted,
   }
 
@@ -278,7 +295,10 @@ async function saveProperty(
   return data
 }
 
-/** Adds photos and videos after the ones already on the listing. The very first one is the cover until sorting picks one. */
+/**
+ * Adds photos and videos after the ones already on the listing, with any room the webhook has found. The very first
+ * one is the cover until `chooseCover` picks one.
+ */
 async function attachMedia(propertyId: string, media: SessionMessage[], already: number): Promise<boolean> {
   const rows = media.map((m, idx) => ({
     property_id: propertyId,
@@ -287,6 +307,11 @@ async function attachMedia(propertyId: string, media: SessionMessage[], already:
     size_bytes: m.size_bytes,
     display_order: already + idx,
     is_cover: already === 0 && idx === 0,
+    ...(m.message_type === 'image' && m.room && {
+      category: m.room.category,
+      ai_description: m.room.description,
+      ai_confidence: m.room.confidence,
+    }),
   }))
   const { error } = await db.from('property_media').insert(rows)
   if (error) {
@@ -294,6 +319,44 @@ async function attachMedia(propertyId: string, media: SessionMessage[], already:
     return false
   }
   console.log(`[process-submission] Attached ${rows.length} photo(s)/video(s) to ${propertyId}`)
+  return true
+}
+
+/** Gives the listing's photos the rooms the webhook has found since they were added. Returns how many still have none. */
+async function copyMessageRooms(propertyId: string): Promise<number> {
+  const { data, error } = await db.rpc('copy_message_rooms', { p_property_id: propertyId })
+  if (error) {
+    console.warn(`[process-submission] Could not copy photo rooms, trying again next round: ${error.message}`)
+    return 0
+  }
+  return Number(data ?? 0)
+}
+
+/** Makes the best photo for a first impression the cover (see pickCover). True when the cover changed. */
+async function chooseCover(propertyId: string): Promise<boolean> {
+  const { data, error } = await db
+    .from('property_media')
+    .select('id, media_type, category, ai_confidence, display_order, is_cover')
+    .eq('property_id', propertyId)
+  if (error || !data) {
+    console.warn(`[process-submission] Could not read photos to choose the cover: ${error?.message}`)
+    return false
+  }
+  const photos = data.filter((m) => m.media_type === 'image')
+  const cover = pickCover(photos.map((m) => ({
+    id: m.id, category: m.category, confidence: m.ai_confidence == null ? null : Number(m.ai_confidence), displayOrder: m.display_order,
+  })))
+  if (!cover) return false
+  const current = data.filter((m) => m.is_cover).map((m) => m.id)
+  if (current.length === 1 && current[0] === cover) return false
+
+  await db.from('property_media').update({ is_cover: false }).eq('property_id', propertyId).neq('id', cover)
+  const { error: coverError } = await db.from('property_media').update({ is_cover: true }).eq('id', cover)
+  if (coverError) {
+    console.warn(`[process-submission] Could not set the cover: ${coverError.message}`)
+    return false
+  }
+  console.log(`[process-submission] Cover photo for ${propertyId}: ${cover}`)
   return true
 }
 
@@ -310,12 +373,12 @@ function firstMapsLink(messages: Array<{ content: string | null }>): string | nu
 }
 
 function generateSlug(title: string): string {
-  const base = title
+  const base = (title ?? 'untitled-property')
     .toLowerCase()
     .replace(/[^a-z0-9\s-]/g, '')
     .trim()
     .replace(/\s+/g, '-')
     .slice(0, 60)
   const suffix = Math.random().toString(36).slice(2, 8)
-  return `${base}-${suffix}`
+  return `${base || 'property'}-${suffix}`
 }

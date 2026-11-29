@@ -72,6 +72,27 @@ export async function setMediaResult(
   if (error) throw new Error(`Failed to save media result: ${error.message}`)
 }
 
+export interface Room { category: string; description: string; confidence: number }
+
+/**
+ * The room found for a stored photo: kept on its message for the listing to take when it's built, and put straight on
+ * the listing's photo if that has been added already. A room the broker picked meanwhile is left alone.
+ */
+export async function saveArrivalRoom(db: SupabaseClient, waMessageId: string, storagePath: string, room: Room): Promise<void> {
+  const { error } = await db
+    .from('whatsapp_submission_messages')
+    .update({ media_category: room.category, media_ai_description: room.description, media_ai_confidence: room.confidence })
+    .eq('whatsapp_message_id', waMessageId)
+  if (error) throw new Error(`Failed to save the photo's room: ${error.message}`)
+
+  const { error: mediaError } = await db
+    .from('property_media')
+    .update({ category: room.category, ai_description: room.description, ai_confidence: room.confidence })
+    .eq('storage_path', storagePath)
+    .is('category', null)
+  if (mediaError) throw new Error(`Failed to put the room on the listing photo: ${mediaError.message}`)
+}
+
 /**
  * COLLECTING → PROCESSING when "done" arrives. The submission stays open for messages until `closeSession`.
  * False when it was no longer COLLECTING (another "done", or a repeat delivery, got there first).
@@ -143,6 +164,8 @@ export interface SessionMessage {
   /** Size of the stored photo or video; null for text, and for files stored before migration 024. */
   size_bytes: number | null
   media_status: 'none' | 'pending' | 'ready' | 'failed'
+  /** The room the webhook found for a photo, once it has. */
+  room: Room | null
   received_at: string
   /** When we recorded it: a photo still pending long after this is given up on. */
   recorded_at: string
@@ -158,7 +181,7 @@ export async function getSessionMessages(
 ): Promise<SessionMessage[]> {
   const { data, error } = await db
     .from('whatsapp_submission_messages')
-    .select('message_type, text_body, media_storage_path, media_size_bytes, media_status, whatsapp_timestamp, created_at')
+    .select('message_type, text_body, media_storage_path, media_size_bytes, media_status, media_category, media_ai_description, media_ai_confidence, whatsapp_timestamp, created_at')
     .eq('submission_id', sessionId)
     .order('whatsapp_timestamp', { ascending: true, nullsFirst: false })
 
@@ -171,6 +194,9 @@ export async function getSessionMessages(
     storage_path: row.media_storage_path,
     size_bytes:   row.media_size_bytes ?? null,
     media_status: row.media_status ?? 'none',
+    room: row.media_category
+      ? { category: row.media_category, description: row.media_ai_description ?? '', confidence: Number(row.media_ai_confidence ?? 0) }
+      : null,
     received_at:  row.whatsapp_timestamp ?? new Date().toISOString(),
     recorded_at:  row.created_at ?? new Date().toISOString(),
   }))

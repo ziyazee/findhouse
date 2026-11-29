@@ -1,27 +1,14 @@
 /**
- * OpenAI Vision image classifier.
+ * OpenAI Vision room classifier, one photo per request.
  *
- * Sends all images for a property in a single API call and returns one
- * classification result per image. Using a single call rather than one
- * per image: (a) costs less — prompt tokens are shared, (b) is faster,
- * (c) gives the model cross-image context for cover selection.
+ * Each photo is judged on its own: in a batch, similar neighbours swayed the model and answers could land on the
+ * wrong photo. Requests run in parallel, and the per-photo image cost is the same either way.
  *
- * Model: gpt-4o-mini  (cheapest vision model with json_schema output)
- * Detail: "low"       (85 tokens/image; downscales to 512×512 — sufficient
- *                      for room-type classification of ordinary real-estate photos)
- *
- * Note: OpenAI supports detail values "low" | "high" | "auto". "medium" is
- * not a valid value; "low" is the appropriate cost-efficient choice here.
+ * Model: OPENAI_IMAGE_MODEL, default gpt-6-luna with reasoning off (a room label needs no deliberation).
+ * Detail: "low" — the photo is downscaled to 512×512, enough to tell rooms apart.
  */
 
-export interface ImageInput {
-  id: string          // property_media.id — returned verbatim in results
-  base64: string      // raw base64, no data-URI prefix
-  mimeType: string    // image/jpeg | image/png | image/webp
-}
-
 export type ImageCategory =
-  | 'COVER'
   | 'LIVING_ROOM'
   | 'DINING'
   | 'BEDROOM'
@@ -35,80 +22,50 @@ export type ImageCategory =
   | 'PARKING'
   | 'OTHER'
 
-export interface ImageClassification {
-  image_id:    string
+export interface PhotoInput {
+  bytes:    Uint8Array
+  mimeType: string    // image/jpeg | image/png | image/webp
+}
+
+export interface Usage {
+  prompt_tokens:     number
+  completion_tokens: number
+  total_tokens:      number
+}
+
+export interface PhotoRoom {
   category:    ImageCategory
   description: string   // short factual description — no invented details
   confidence:  number   // 0–1
-}
-
-export interface ClassificationResult {
-  classifications: ImageClassification[]
-  cover_image_id:  string | null   // id of the recommended cover image
-  usage: {
-    prompt_tokens:     number
-    completion_tokens: number
-    total_tokens:      number
-  }
-  model: string
-}
-
-// ── Config ────────────────────────────────────────────────────────────────────
-
-interface ClassifierConfig {
+  usage:       Usage
   model:       string
-  imageDetail: 'low' | 'high' | 'auto'
-  maxRetries:  number
 }
 
-function getConfig(): ClassifierConfig {
-  return {
-    model:       Deno.env.get('OPENAI_IMAGE_MODEL') ?? 'gpt-4o-mini',
-    imageDetail: 'low',
-    maxRetries:  2,
-  }
-}
-
-// ── JSON Schema for structured output ─────────────────────────────────────────
+const DEFAULT_MODEL = 'gpt-6-luna'
+const MAX_RETRIES = 2
+const REQUEST_TIMEOUT_MS = 30_000
 
 const VALID_CATEGORIES: ImageCategory[] = [
-  'COVER', 'LIVING_ROOM', 'DINING', 'BEDROOM', 'KITCHEN', 'BATHROOM', 'LAUNDRY',
+  'LIVING_ROOM', 'DINING', 'BEDROOM', 'KITCHEN', 'BATHROOM', 'LAUNDRY',
   'BALCONY', 'EXTERIOR', 'FLOOR_PLAN', 'AMENITIES', 'PARKING', 'OTHER',
 ]
 
 const RESPONSE_SCHEMA = {
   type: 'object',
   properties: {
-    classifications: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: {
-          image_id:    { type: 'string' },
-          category:    { type: 'string', enum: VALID_CATEGORIES },
-          description: { type: 'string' },
-          confidence:  { type: 'number' },
-        },
-        required: ['image_id', 'category', 'description', 'confidence'],
-        additionalProperties: false,
-      },
-    },
-    cover_image_id: {
-      // null when no suitable cover exists
-      anyOf: [{ type: 'string' }, { type: 'null' }],
-    },
+    category:    { type: 'string', enum: VALID_CATEGORIES },
+    description: { type: 'string' },
+    confidence:  { type: 'number' },
   },
-  required: ['classifications', 'cover_image_id'],
+  required: ['category', 'description', 'confidence'],
   additionalProperties: false,
 }
 
-// ── System prompt ─────────────────────────────────────────────────────────────
+const SYSTEM_PROMPT = `You are a real estate image classifier. You receive one property photo and return structured JSON.
 
-const SYSTEM_PROMPT = `You are a real estate image classifier. You receive property images and return structured JSON.
-
-CATEGORIES (use exactly one per image):
+CATEGORIES (use exactly one):
 - BEDROOM: any room with a bed visible, even if a wardrobe, desk or window is the main subject
-- LIVING_ROOM: living/sitting room (sofas, coffee table, TV area)
+- LIVING_ROOM: living/sitting room (sofas, coffee table, TV area) with no bed
 - DINING: dining table with chairs, including a dining corner of a living room
 - KITCHEN: kitchen area; classify as KITCHEN even if only partially visible
 - BATHROOM: any photo showing a toilet, shower, bathtub or wash basin in a tiled wet area
@@ -120,144 +77,122 @@ CATEGORIES (use exactly one per image):
 - PARKING: parking space, garage, carport
 - OTHER: last resort, only when the image shows none of the rooms above
 
-COVER: After classifying all images, choose ONE as the best property cover.
-- Prefer clear, well-lit EXTERIOR or LIVING_ROOM images.
-- Never choose FLOOR_PLAN, PARKING or blurry images as cover if better options exist.
-- Set cover_image_id to the chosen image's id, or null if nothing suitable.
-
 Rules:
-- Do NOT classify a bedroom as LIVING_ROOM just because it has a sofa or television.
-- Each image is preceded by a line "Image id: <id>". Classify each image under the id written directly before it.
+- Name the room from what is actually in the photo. A bed means BEDROOM; a sofa and TV without a bed mean LIVING_ROOM.
 - The category must agree with the description: a description naming a bedroom means BEDROOM.
 - Confidence is your probability estimate (0.0 to 1.0).
-- Description must be factual and short (max 12 words). Do not invent details not visible.
-- Preserve each image_id exactly as given.`
+- Description must be factual and short (max 12 words). Do not invent details not visible.`
 
-// ── OpenAI call ───────────────────────────────────────────────────────────────
+/** Base64 without a data-URI prefix, built in chunks so large photos don't stall. */
+export function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
 
-export async function classifyImages(
-  images: ImageInput[],
-): Promise<ClassificationResult> {
+export function guessMimeType(storagePath: string): string {
+  const ext = storagePath.split('.').pop()?.toLowerCase()
+  const map: Record<string, string> = {
+    jpg: 'image/jpeg', jpeg: 'image/jpeg',
+    png: 'image/png',  webp: 'image/webp',
+  }
+  return map[ext ?? ''] ?? 'image/jpeg'
+}
+
+export function imageModel(): string {
+  return Deno.env.get('OPENAI_IMAGE_MODEL') || DEFAULT_MODEL
+}
+
+/** Older models take no reasoning setting; keeping them usable lets OPENAI_IMAGE_MODEL roll back to one. */
+const takesReasoning = (model: string) => !/^gpt-4/.test(model)
+
+/** The room one photo shows. Retries rate limits, server errors and timeouts; throws when it can't get an answer. */
+export async function classifyPhoto(photo: PhotoInput): Promise<PhotoRoom> {
   const apiKey = Deno.env.get('OPENAI_API_KEY')
   if (!apiKey) throw new Error('OPENAI_API_KEY is not set')
+  const model = imageModel()
 
-  const cfg = getConfig()
-
-  // Build content array: one text prompt, then each image preceded by its id
-  const userContent: unknown[] = [
-    {
-      type: 'text',
-      text: `Classify these ${images.length} property image${images.length > 1 ? 's' : ''}. ` +
-            `Each one follows its "Image id:" line. Return one classification per image_id.`,
-    },
-    ...images.flatMap((img) => [
-      { type: 'text', text: `Image id: ${img.id}` },
+  const body = JSON.stringify({
+    model,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
       {
-        type: 'image_url',
-        image_url: {
-          url:    `data:${img.mimeType};base64,${img.base64}`,
-          detail: cfg.imageDetail,
-        },
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Classify this property photo.' },
+          { type: 'image_url', image_url: { url: `data:${photo.mimeType};base64,${toBase64(photo.bytes)}`, detail: 'low' } },
+        ],
       },
-    ]),
-  ]
+    ],
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'property_photo_room', strict: true, schema: RESPONSE_SCHEMA },
+    },
+    max_completion_tokens: 300,
+    ...(takesReasoning(model) && { reasoning_effort: 'none' }),
+  })
 
   let lastError: Error | null = null
 
-  for (let attempt = 0; attempt <= cfg.maxRetries; attempt++) {
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     if (attempt > 0) {
       // Exponential back-off: 2s, 4s
       await new Promise((r) => setTimeout(r, 1000 * Math.pow(2, attempt)))
-      console.log(`[imageClassifier] Retry ${attempt}/${cfg.maxRetries}`)
     }
 
+    let res: Response
     try {
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      res = await fetch('https://api.openai.com/v1/chat/completions', {
         method: 'POST',
-        headers: {
-          'Content-Type':  'application/json',
-          'Authorization': `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify({
-          model: cfg.model,
-          messages: [
-            { role: 'system', content: SYSTEM_PROMPT },
-            { role: 'user',   content: userContent },
-          ],
-          response_format: {
-            type: 'json_schema',
-            json_schema: {
-              name:   'property_image_classifications',
-              strict: true,
-              schema: RESPONSE_SCHEMA,
-            },
-          },
-          // 80 tokens per image (category + description + confidence) + overhead
-          max_tokens: Math.max(500, images.length * 100),
-        }),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        body,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
-
-      if (res.status === 429 || res.status >= 500) {
-        // Rate limit or server error — retry
-        const text = await res.text()
-        lastError = new Error(`OpenAI ${res.status}: ${text.slice(0, 200)}`)
-        continue
-      }
-
-      if (!res.ok) {
-        const text = await res.text()
-        throw new Error(`OpenAI API error ${res.status}: ${text.slice(0, 400)}`)
-      }
-
-      const json = await res.json() as {
-        model: string
-        usage: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
-        choices: Array<{ message: { content: string } }>
-      }
-
-      const raw = json.choices?.[0]?.message?.content ?? ''
-
-      let parsed: { classifications: ImageClassification[]; cover_image_id: string | null }
-      try {
-        parsed = JSON.parse(raw)
-      } catch {
-        throw new Error(`Failed to parse OpenAI response as JSON: ${raw.slice(0, 200)}`)
-      }
-
-      // Validate returned image_ids match inputs
-      const inputIds = new Set(images.map((i) => i.id))
-      for (const c of parsed.classifications ?? []) {
-        if (!inputIds.has(c.image_id)) {
-          console.warn(`[imageClassifier] Unknown image_id in response: ${c.image_id}`)
-        }
-        // Clamp confidence
-        c.confidence = Math.min(1, Math.max(0, Number(c.confidence) || 0))
-      }
-
-      return {
-        classifications: parsed.classifications ?? [],
-        cover_image_id:  parsed.cover_image_id ?? null,
-        usage:           json.usage,
-        model:           json.model,
-      }
     } catch (err) {
-      if (err instanceof Error && (err.message.includes('429') || err.message.includes('500'))) {
-        lastError = err
-        continue
-      }
-      throw err  // non-retriable — propagate immediately
+      lastError = new Error(`OpenAI request failed: ${err instanceof Error ? err.message : err}`)
+      continue
+    }
+
+    if (res.status === 429 || res.status >= 500) {
+      lastError = new Error(`OpenAI ${res.status}: ${(await res.text()).slice(0, 200)}`)
+      continue
+    }
+    if (!res.ok) throw new Error(`OpenAI API error ${res.status}: ${(await res.text()).slice(0, 400)}`)
+
+    const json = await res.json() as { model: string; usage: Usage; choices: Array<{ message: { content: string } }> }
+    const raw = json.choices?.[0]?.message?.content ?? ''
+    let parsed: { category: ImageCategory; description: string; confidence: number }
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw new Error(`Failed to parse OpenAI response as JSON: ${raw.slice(0, 200)}`)
+    }
+    if (!VALID_CATEGORIES.includes(parsed.category)) throw new Error(`OpenAI returned an unknown room: ${parsed.category}`)
+
+    return {
+      category:    parsed.category,
+      description: parsed.description,
+      confidence:  Math.min(1, Math.max(0, Number(parsed.confidence) || 0)),
+      usage:       json.usage,
+      model:       json.model,
     }
   }
 
   throw lastError ?? new Error('OpenAI classification failed after retries')
 }
 
-// ── Cost estimate ─────────────────────────────────────────────────────────────
+/** USD per 1M tokens, by model name prefix. */
+const PRICES: Array<[prefix: string, input: number, output: number]> = [
+  ['gpt-6-luna', 0.10, 0.50],
+  ['gpt-4o-mini', 0.15, 0.60],
+]
 
-/** Returns an approximate USD cost for a gpt-4o-mini classification run. */
-export function estimateCost(usage: { prompt_tokens: number; completion_tokens: number }): number {
-  // gpt-4o-mini pricing (as of mid-2025): $0.150/1M input, $0.600/1M output
-  const inputCost  = (usage.prompt_tokens     / 1_000_000) * 0.150
-  const outputCost = (usage.completion_tokens / 1_000_000) * 0.600
-  return parseFloat((inputCost + outputCost).toFixed(6))
+/** An approximate USD cost for a run; 0 for a model without a known price. */
+export function estimateCost(usage: Pick<Usage, 'prompt_tokens' | 'completion_tokens'>, model: string): number {
+  const price = PRICES.find(([prefix]) => model.startsWith(prefix))
+  if (!price) return 0
+  const cost = (usage.prompt_tokens * price[1] + usage.completion_tokens * price[2]) / 1_000_000
+  return parseFloat(cost.toFixed(6))
 }
