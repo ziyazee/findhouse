@@ -13,6 +13,7 @@ const LoginPage        = lazy(() => import('@/modules/auth/pages/LoginPage'))
 const RegisterPage     = lazy(() => import('@/modules/auth/pages/RegisterPage'))
 const PrivacyPage      = lazy(() => import('@/modules/legal/PrivacyPage'))
 const GuidePage        = lazy(() => import('@/modules/guide/GuidePage'))
+const LogoPage         = lazy(() => import('@/modules/logo/LogoPage'))
 const AdminPage        = lazy(() => import('@/modules/admin/AdminPage'))
 const PropertySitePage = lazy(() => import('@/modules/property-site/PropertySitePage'))
 const BrokerSitePage   = lazy(() => import('@/modules/broker-site/BrokerSitePage'))
@@ -41,6 +42,7 @@ const routes: RouteObject[] = [
   // Static paths, so they are not treated as listing short ids.
   { path: '/privacy', element: withSuspense(<PrivacyPage />) },
   { path: '/guide', element: withSuspense(<GuidePage />) },
+  { path: '/logo', element: withSuspense(<LogoPage />) },
 
   // FindHouse staff: adds the numbers brokers may register with. Has its own sign-in (an admin secret).
   { path: '/admin', element: withSuspense(<AdminPage />) },
